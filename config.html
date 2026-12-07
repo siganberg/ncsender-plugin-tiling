@@ -1,0 +1,1097 @@
+<style>
+  .plugin-dialog-header { display: none !important; }
+  .plugin-dialog-content { padding: 0 !important; }
+  .plugin-dialog-container { max-height: 94vh !important; }
+  #tl-root {
+    --tl-line: color-mix(in srgb, var(--color-text-secondary) 28%, transparent);
+    --tl-wood: color-mix(in srgb, #c39a63 30%, var(--color-surface));
+    --tl-tile-a: color-mix(in srgb, var(--color-accent) 30%, transparent);
+    --tl-tile-b: color-mix(in srgb, #6aa9ff 26%, transparent);
+    --tl-overlap: #e08a30;
+    --tl-travel: #6aa9ff;
+    --tl-warn: #e0a030;
+    width: min(1280px, 96vw); height: min(860px, 92vh);
+    display: flex; flex-direction: column; overflow: hidden;
+    background: var(--color-surface); color: var(--color-text-primary); font-size: 15px; line-height: 1.4;
+  }
+  #tl-root *:not(nc-step-control *, nc-jog-control *) { box-sizing: border-box; min-width: 0; }
+  #tl-root h2, #tl-root h3, #tl-root p { margin: 0; }
+  #tl-root button:not(nc-step-control *, nc-jog-control *) {
+    -webkit-appearance: none; appearance: none; font-family: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+    background: var(--color-surface); color: var(--color-text-primary); border: 1px solid var(--tl-line);
+    border-radius: 10px; min-height: 44px; padding: 9px 16px; touch-action: manipulation;
+  }
+  #tl-root button:not(nc-step-control *, nc-jog-control *):hover { border-color: var(--color-text-secondary); }
+  #tl-root button:not(nc-step-control *, nc-jog-control *):disabled { opacity: 0.45; cursor: default; }
+  #tl-root button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+  #tl-root .tl-primary { background: var(--color-accent) !important; border-color: var(--color-accent) !important; color: #fff !important; }
+  #tl-root .tl-head, #tl-root .tl-foot {
+    flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 20px;
+  }
+  #tl-root .tl-head { border-bottom: 1px solid var(--tl-line); }
+  #tl-root .tl-foot { border-top: 1px solid var(--tl-line); justify-content: flex-end; }
+  #tl-root .tl-foot p { flex: 1 1 240px; color: var(--color-text-secondary); font-size: 14px; }
+  #tl-root .tl-foot p.tl-bad { color: var(--tl-warn); }
+  #tl-root h2 { font-size: 18px; font-weight: 700; }
+  #tl-root .tl-chip { padding: 4px 10px; border-radius: 6px; background: var(--color-surface-muted); color: var(--color-text-secondary); font-size: 13px; overflow-wrap: anywhere; }
+  #tl-root .tl-chip-warn { background: color-mix(in srgb, var(--tl-warn) 16%, transparent); color: var(--tl-warn); font-weight: 600; }
+  #tl-root .tl-chip-on { background: color-mix(in srgb, var(--color-accent) 16%, transparent); color: var(--color-accent); font-weight: 600; }
+  #tl-root .tl-close { margin-left: auto; width: 44px; padding: 0 !important; border: 0 !important; background: none !important; color: var(--color-text-secondary) !important; }
+  #tl-root .tl-mid { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 16px 20px; overflow: auto; }
+  #tl-root .tl-left { flex: 1; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+  #tl-root .tl-view { flex: 1; min-height: 220px; border-radius: 12px; background: var(--color-surface-muted); border: 1px solid var(--tl-line); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  #tl-root .tl-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--color-text-secondary); }
+  #tl-root .tl-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  #tl-root .tl-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+  #tl-root .tl-view svg { flex: 1; width: 100%; min-height: 0; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #tl-root .tl-view svg:active { cursor: grabbing; }
+  #tl-root .tl-legend { align-items: center; }
+  #tl-root .tl-fit { margin-left: auto; min-height: 32px !important; padding: 4px 12px !important; font-size: 13px !important; }
+  #tl-root svg text { font-family: inherit; fill: var(--color-text-primary); }
+  #tl-root .tl-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  #tl-root .tl-stat { padding: 10px 14px; border-radius: 10px; background: var(--color-surface-muted); }
+  #tl-root .tl-stat div:first-child { font-size: 12px; color: var(--color-text-secondary); }
+  #tl-root .tl-stat div:last-child { font-size: 18px; font-weight: 700; margin-top: 2px; }
+  #tl-root .tl-side { width: 340px; flex: none; display: flex; flex-direction: column; gap: 14px; padding: 16px; border-radius: 12px; background: var(--color-surface-muted); overflow-y: auto; }
+  #tl-root .tl-label { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+  #tl-root .tl-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 4px; border-radius: 10px; background: var(--color-surface); border: 1px solid var(--tl-line); }
+  #tl-root .tl-seg button { border: 0 !important; min-height: 40px; padding: 4px 8px; background: none !important; color: var(--color-text-secondary) !important; }
+  #tl-root .tl-seg button[aria-pressed=true] { background: var(--color-accent) !important; color: #fff !important; }
+  #tl-root .tl-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  #tl-root .tl-row > span { font-size: 13px; font-weight: 600; }
+  #tl-root .tl-step { display: inline-flex; align-items: center; gap: 6px; }
+  #tl-root .tl-step button { width: 44px; padding: 0 !important; font-size: 20px !important; }
+  #tl-root .tl-row > label { font-size: 13px; font-weight: 600; }
+  /* Number fields: − [value] +, the app's stepper look. Hold a button to repeat; the longer it is held the bigger each jump. */
+  #tl-root .tl-nst { display: flex; align-items: stretch; width: 176px; flex: 0 0 176px; height: 42px; overflow: hidden;
+    border: 1px solid var(--tl-line); border-radius: 10px; background: var(--color-surface); }
+  #tl-root .tl-nst:focus-within { border-color: var(--color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 20%, transparent); }
+  #tl-root .tl-nst > button {
+    flex: 0 0 40px; width: 40px; min-height: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important;
+    background: color-mix(in srgb, var(--color-text-secondary) 20%, var(--color-surface)) !important; color: var(--color-text-primary) !important;
+    font-size: 1.4rem !important; font-weight: 700 !important; line-height: 1; user-select: none; -webkit-user-select: none;
+  }
+  #tl-root .tl-nst > button:active { background: color-mix(in srgb, var(--color-accent) 35%, var(--color-surface)) !important; }
+  #tl-root .tl-nst > input { flex: 1 1 0; width: 0; padding: 0 4px; border: 0; outline: 0; background: transparent; text-align: center;
+    font-family: inherit; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--color-text-primary);
+    -moz-appearance: textfield; appearance: textfield; }
+  #tl-root .tl-nst > input::-webkit-outer-spin-button, #tl-root .tl-nst > input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  #tl-root .tl-hint { font-size: 12px; line-height: 1.45; color: var(--color-text-secondary); margin-top: 8px !important; }
+  #tl-root .tl-rule { height: 1px; background: var(--tl-line); flex: none; }
+  #tl-root .tl-tiles { width: 240px; flex: none; display: flex; flex-direction: column; gap: 8px; }
+  #tl-root .tl-tiles h3 { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--color-text-secondary); }
+  #tl-root .tl-tile { display: flex !important; align-items: center; gap: 10px; min-height: 60px !important; text-align: left; background: var(--color-surface-muted) !important; }
+  #tl-root .tl-tile[aria-pressed=true] { border-color: var(--color-accent) !important; background: color-mix(in srgb, var(--color-accent) 14%, var(--color-surface)) !important; }
+  #tl-root .tl-tile em { width: 28px; height: 28px; flex: none; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-size: 13px; background: var(--color-surface); }
+  #tl-root .tl-tile[aria-pressed=true] em { background: var(--color-accent); color: #fff; }
+  #tl-root .tl-tile span { display: flex; flex-direction: column; font-weight: 600; }
+  #tl-root .tl-tile small { font-size: 12px; font-weight: 400; color: var(--color-text-secondary); }
+  #tl-root .tl-steps { flex: 1; display: flex; flex-direction: column; gap: 12px; }
+  #tl-root .tl-card { padding: 14px 16px; border-radius: 12px; background: var(--color-surface-muted); border: 1px solid transparent; display: flex; flex-direction: column; gap: 10px; }
+  #tl-root .tl-card.tl-now { border-color: var(--color-accent); }
+  #tl-root .tl-card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  #tl-root .tl-card-head h3 { font-size: 15px; font-weight: 700; }
+  #tl-root .tl-num { width: 26px; height: 26px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: var(--color-surface); }
+  #tl-root .tl-now .tl-num { background: var(--color-accent); color: #fff; }
+  #tl-root .tl-card p { font-size: 14px; color: var(--color-text-secondary); }
+  #tl-root .tl-holes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  #tl-root .tl-hole { padding: 10px 12px; border-radius: 10px; background: var(--color-surface); display: flex; flex-direction: column; gap: 8px; }
+  #tl-root .tl-hole b { font-size: 14px; }
+  #tl-root .tl-hole small { font-size: 13px; color: var(--color-text-secondary); }
+  #tl-root .tl-hole div { display: flex; gap: 8px; flex-wrap: wrap; }
+  #tl-root .tl-jog { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
+  #tl-root .tl-dro { display: grid; gap: 6px; min-width: 200px; }
+  #tl-root .tl-dro div { display: grid; grid-template-columns: 40px 1fr; overflow: hidden; border: 1px solid var(--color-border); border-radius: 8px; }
+  #tl-root .tl-dro span { display: grid; place-items: center; font-size: 13px; font-weight: 700; background: color-mix(in srgb, var(--color-text-primary) 10%, var(--color-surface)); }
+  #tl-root .tl-dro b { padding: 8px 12px; text-align: right; color: var(--color-accent); font: 600 18px/1 'JetBrains Mono', 'SF Mono', Menlo, monospace; font-variant-numeric: tabular-nums; }
+  #tl-root nc-jog-control .jog-a { display: none !important; }
+  #tl-root .tl-note { flex: 1; display: grid; place-content: center; gap: 8px; padding: 40px; text-align: center; }
+  #tl-root .tl-note p { color: var(--color-text-secondary); max-width: 50ch; }
+  @media (max-width: 760px) {
+    #tl-root { height: auto; overflow-y: auto; }
+    #tl-root .tl-mid { flex-direction: column; flex: none; }
+    #tl-root .tl-side, #tl-root .tl-tiles { width: auto; }
+    #tl-root .tl-view { min-height: 260px; }
+    #tl-root .tl-stats, #tl-root .tl-holes { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+
+<div id="tl-root"><div class="tl-note"><h2>Tiling</h2><p>Reading the program</p></div></div>
+
+<script>
+(function () {
+  var FALLBACK_PORT = __SERVER_PORT__;
+  var savedConfig = __INITIAL_CONFIG__;
+
+  // ==== core start (pure: no DOM, no server; tests/core.test.cjs runs this block) ====
+  var TL = (function () {
+    var EPS = 1e-6;
+
+    // ---------------------------------------------------------------- reading
+
+    function splitLine(line) {
+      var notes = [];
+      var code = line.replace(/\([^)]*\)?/g, function (m) { notes.push(m); return ' '; });
+      var semi = code.indexOf(';');
+      if (semi >= 0) { notes.push(code.slice(semi).trim()); code = code.slice(0, semi); }
+      return { code: code.trim().toUpperCase(), note: notes.join(' ') };
+    }
+
+    function words(code) {
+      var out = [], re = /([A-Z])\s*([+-]?(?:\d+\.?\d*|\.\d+))/g, m;
+      while ((m = re.exec(code))) out.push({ l: m[1], v: parseFloat(m[2]), t: m[1] + m[2] });
+      return out;
+    }
+
+    var CYCLES = [73, 81, 82, 83, 85, 86, 89];
+    function isCycle(g) { return CYCLES.indexOf(g) >= 0; }
+
+    /**
+     * Reads the program into one step per line. Refuses what can't be cut in
+     * pieces safely. Positions are in the program's own units.
+     */
+    function readProgram(text) {
+      var lines = text.split(/\r?\n/), steps = [], fail = function (msg) { return { error: msg }; };
+      var st = { motion: 0, abs: true, plane: 17, f: null, tool: 0, ret: 98, cz: null, cr: null, cq: null, cp: null };
+      var pos = { x: null, y: null, z: null }, units = 0, wcs = {};
+      var minZ = Infinity, maxZ = -Infinity, rapidLow = Infinity, plungeF = null, cutF = null;
+      var bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity, tools = [], strokes = [], pen = null;
+      var widen = function (p) { bx0 = Math.min(bx0, p.x); bx1 = Math.max(bx1, p.x); by0 = Math.min(by0, p.y); by1 = Math.max(by1, p.y); };
+
+      for (var i = 0; i < lines.length; i++) {
+        var raw = lines[i], s = splitLine(raw), c = s.code;
+        if (!c || c.charAt(0) === '$' || c.charAt(0) === '%') { steps.push({ t: 'text', line: raw }); continue; }
+        if (/[#\[]/.test(c) || /M9[78](\D|$)/.test(c) || /G65(\D|$)/.test(c)) return fail('This program uses macros or variables, so it can\'t be split safely.');
+        var ws = words(c), has = {}, gs = [], m6 = false, special = false, motionWord = null;
+        for (var w = 0; w < ws.length; w++) {
+          var x = ws[w];
+          if (x.l === 'G') gs.push(x.v);
+          else if (x.l === 'M' && x.v === 6) m6 = true;
+          else if (x.l === 'T') st.tool = x.v;
+          else if (x.l === 'F') st.f = x.v;
+          else if (x.l !== 'M' && x.l !== 'S' && x.l !== 'N') has[x.l] = x.v;
+          if (x.l === 'A' || x.l === 'B' || x.l === 'C') return fail('This is a rotary program. Tiling only works with flat parts.');
+        }
+        for (var g = 0; g < gs.length; g++) {
+          var v = gs[g];
+          if (v === 20) units |= 1;
+          else if (v === 21) units |= 2;
+          else if (v === 90) st.abs = true;
+          else if (v === 91) st.abs = false;
+          else if (v === 17 || v === 18 || v === 19) st.plane = v;
+          else if (v === 98 || v === 99) st.ret = v;
+          else if (v === 80) st.motion = 0;
+          else if (v === 0 || v === 1 || v === 2 || v === 3 || isCycle(v)) { st.motion = v; motionWord = v; }
+          else if (v === 53 || v === 28 || v === 30) special = true;
+          else if (v >= 54 && v < 60) wcs[v] = 1;
+          else if (v === 10 || v === 92 || v === 52 || (v >= 38 && v < 39)) return fail('This program changes the work zero or probes, so it can\'t be split safely.');
+          else if (v === 41 || v === 42) return fail('This program uses cutter compensation (G41/G42), so it can\'t be split safely.');
+        }
+        if (units === 3) return fail('This program mixes inches and millimetres, so it can\'t be split safely.');
+        if (Object.keys(wcs).length > 1) return fail('This program uses more than one workspace, so it can\'t be split safely.');
+        if (m6) steps.push({ t: 'm6', line: raw, tool: st.tool });
+
+        var moves = has.X !== undefined || has.Y !== undefined || has.Z !== undefined;
+        if (special) {
+          // A move in machine coordinates (G53), or home (G28/G30): kept as it is.
+          if (!m6) steps.push({ t: 'special', line: raw, xy: has.X !== undefined || has.Y !== undefined });
+          if (has.X !== undefined || has.Y !== undefined) { pos.x = null; pos.y = null; }
+          if (has.Z !== undefined) pos.z = null;
+          continue;
+        }
+        if (!moves && !(st.motion === 2 || st.motion === 3) ) { if (!m6) steps.push({ t: 'text', line: raw }); continue; }
+        if (!moves && motionWord === null) { if (!m6) steps.push({ t: 'text', line: raw }); continue; }
+        if (!st.abs) return fail('This program uses relative moves (G91), so it can\'t be split safely.');
+        if (m6) return fail('A tool change on the same line as a move can\'t be split safely.');
+
+        // What is left on the line besides the move: spindle, coolant, modes.
+        var rest = c.replace(/([A-Z])\s*([+-]?(?:\d+\.?\d*|\.\d+))/g, function (all, l, n) {
+          if ('XYZIJKRFPQLN'.indexOf(l) >= 0) return '';
+          if (l === 'G') { var gv = parseFloat(n); if (gv === 0 || gv === 1 || gv === 2 || gv === 3 || gv === 80 || isCycle(gv)) return ''; }
+          return l + n;
+        }).replace(/\s+/g, ' ').trim();
+
+        var from = { x: pos.x, y: pos.y, z: pos.z };
+        var to = { x: has.X !== undefined ? has.X : pos.x, y: has.Y !== undefined ? has.Y : pos.y, z: has.Z !== undefined ? has.Z : pos.z };
+        var step;
+        if (isCycle(st.motion)) {
+          if (motionWord !== null || has.Z !== undefined) { st.cz = has.Z !== undefined ? has.Z : st.cz; }
+          if (has.R !== undefined) st.cr = has.R;
+          if (has.Q !== undefined) st.cq = has.Q;
+          if (has.P !== undefined) st.cp = has.P;
+          to.z = from.z;
+          step = { t: 'cycle', g: st.motion, at: { x: to.x, y: to.y }, cz: st.cz, cr: st.cr, cq: st.cq, cp: st.cp, ret: st.ret, f: st.f, rest: rest, z0: from.z };
+          if (to.x !== null && to.y !== null) {
+            widen(to);
+            if (tools.indexOf(st.tool) < 0) tools.push(st.tool);
+            if (st.cz !== null) minZ = Math.min(minZ, st.cz);
+            strokes.push([to]); pen = null;
+          }
+          to.z = st.ret === 99 && st.cr !== null ? st.cr : from.z;
+        } else if (st.motion === 2 || st.motion === 3) {
+          if (from.x === null || from.y === null || (st.plane !== 17 && from.z === null)) return fail('This program starts with an arc, so it can\'t be split safely.');
+          if (st.plane === 17) {
+            var arc = arcOf(from, to, has, st.motion === 2);
+            if (!arc) return fail('This program has an arc that can\'t be read.');
+            step = { t: 'arc', g: st.motion, from: from, to: to, arc: arc, r: has.R !== undefined && has.I === undefined && has.J === undefined ? has.R : null, f: st.f, rest: rest };
+          } else {
+            // An arc standing up (XZ or YZ, a lead-in): cut as short straight moves.
+            var pl = planeArc(from, to, has, st.plane, st.motion === 2);
+            if (!pl) return fail('This program has an arc that can\'t be read.');
+            step = { t: 'arc3', g: 1, from: from, to: to, pts: pl, f: st.f, rest: rest };
+          }
+        } else {
+          step = { t: 'move', g: st.motion, from: from, to: to, f: st.f, rest: rest };
+        }
+        steps.push(step);
+        if (to.z !== null) { minZ = Math.min(minZ, step.t === 'cycle' ? minZ : to.z); maxZ = Math.max(maxZ, to.z); }
+        if (step.t === 'move' && step.g === 0 && to.z !== null && has.Z !== undefined) rapidLow = Math.min(rapidLow, to.z);
+        if (step.t === 'move' && step.g === 1 && has.Z !== undefined && has.X === undefined && has.Y === undefined && from.z !== null && to.z < from.z && plungeF === null) plungeF = st.f;
+        // What is cut: feed moves at or below the top (Z0). Above it they are travel.
+        var cutting = step.t !== 'cycle' && step.g !== 0 && to.z !== null && Math.min(from.z === null ? to.z : from.z, to.z) <= EPS;
+        if (cutting && to.x !== null && to.y !== null) {
+          if (tools.indexOf(st.tool) < 0) tools.push(st.tool);
+          if (step.t === 'move' && (has.X !== undefined || has.Y !== undefined)) cutF = st.f;
+          var pts = step.t === 'arc' ? arcPoints(step.arc, from, to, 2) : step.t === 'arc3' ? step.pts : [to];
+          if (from.x !== null && from.y !== null) { widen(from); if (!pen || pen.x !== from.x || pen.y !== from.y) strokes.push([from]); }
+          else if (!pen) strokes.push([]);
+          pts.forEach(function (p) { widen(p); strokes[strokes.length - 1].push({ x: p.x, y: p.y }); });
+          pen = to;
+        } else pen = null;
+        pos = { x: to.x, y: to.y, z: to.z };
+      }
+      if (!(bx1 >= bx0)) return fail('This program has no cutting moves.');
+      if (!(minZ < 0)) return fail('Set Z0 on top of the material: this program never cuts below Z0.');
+      var inches = units === 1;
+      var clearZ = maxZ > 0 ? maxZ : (inches ? 0.2 : 5);
+      return {
+        steps: steps, inches: inches, u: inches ? 25.4 : 1, tools: tools,
+        x0: bx0, x1: bx1, y0: by0, y1: by1, minZ: minZ, clearZ: clearZ,
+        rapidLow: rapidLow < clearZ && rapidLow >= 0 ? rapidLow : clearZ,
+        plungeF: plungeF || cutF || (inches ? 10 : 250), cutF: cutF || plungeF || (inches ? 40 : 1000),
+        strokes: strokes.filter(function (s) { return s.length > 1; })
+      };
+    }
+
+    /** Centre, radius, start angle and sweep of an XY arc. */
+    function arcOf(a, b, has, cw) {
+      var cx, cy;
+      if (has.R !== undefined && has.I === undefined && has.J === undefined) {
+        var dx = b.x - a.x, dy = b.y - a.y, c = Math.hypot(dx, dy), r0 = Math.abs(has.R);
+        if (c < 1e-9) return null;
+        var h = Math.sqrt(Math.max(0, r0 * r0 - c * c / 4)), side = (cw !== (has.R < 0)) ? -1 : 1;
+        cx = (a.x + b.x) / 2 - side * h * dy / c; cy = (a.y + b.y) / 2 + side * h * dx / c;
+      } else { cx = a.x + (has.I || 0); cy = a.y + (has.J || 0); }
+      var r = Math.hypot(a.x - cx, a.y - cy), t0 = Math.atan2(a.y - cy, a.x - cx), sw = Math.atan2(b.y - cy, b.x - cx) - t0;
+      if (cw) { if (sw >= -1e-9) sw -= 2 * Math.PI; } else if (sw <= 1e-9) sw += 2 * Math.PI;
+      return { cx: cx, cy: cy, r: r, t0: t0, sw: sw };
+    }
+
+    /**
+     * Points along an arc in the XZ (G18) or YZ (G19) plane. The plane's two axes
+     * in the standard order (G18: Z then X, G19: Y then Z) keep G2 clockwise.
+     */
+    function planeArc(a, b, has, plane, cw) {
+      var u = plane === 18 ? 'z' : 'y', v = plane === 18 ? 'x' : 'z', w = plane === 18 ? 'y' : 'x';
+      var ou = plane === 18 ? 'K' : 'J', ov = plane === 18 ? 'I' : 'K';
+      var A = { x: a[u], y: a[v] }, B = { x: b[u], y: b[v] }, h = {};
+      if (has.R !== undefined && has[ou] === undefined && has[ov] === undefined) h.R = has.R;
+      else { h.I = has[ou] || 0; h.J = has[ov] || 0; }
+      var arc = arcOf(A, B, h, cw);
+      if (!arc) return null;
+      return arcPoints(arc, { x: A.x, y: A.y, z: a[w] }, { x: B.x, y: B.y, z: b[w] }, 0.005).map(function (p) {
+        var q = {}; q[u] = p.x; q[v] = p.y; q[w] = p.z; return q;
+      });
+    }
+
+    /** Points along an arc, no further from it than tol (program units). Z goes from a.z to b.z. */
+    function arcPoints(arc, a, b, tol) {
+      var d = arc.r > tol ? 2 * Math.acos(1 - tol / arc.r) : Math.PI / 4;
+      var n = Math.min(2000, Math.max(2, Math.ceil(Math.abs(arc.sw) / d))), out = [];
+      for (var i = 1; i <= n; i++) {
+        var f = i / n, t = arc.t0 + arc.sw * f;
+        out.push({
+          x: i === n ? b.x : arc.cx + arc.r * Math.cos(t), y: i === n ? b.y : arc.cy + arc.r * Math.sin(t),
+          z: a.z === null || b.z === null ? b.z : a.z + (b.z - a.z) * f
+        });
+      }
+      return out;
+    }
+
+    // ---------------------------------------------------------------- planning
+
+    /**
+     * Where the tiles go. o (millimetres): axis 'x' | 'y', longest, overlap,
+     * margin, hole, toolDia (the widest bit), lastDia (the bit that drills the
+     * holes), mode 'pins' | 'probe', thickness. All results in program units.
+     */
+    function plan(prog, o) {
+      var u = prog.u, a = o.axis === 'y' ? 'y' : 'x', b = a === 'x' ? 'y' : 'x';
+      var lo = a === 'x' ? prog.x0 : prog.y0, hi = a === 'x' ? prog.x1 : prog.y1;
+      var olo = a === 'x' ? prog.y0 : prog.x0, ohi = a === 'x' ? prog.y1 : prog.x1;
+      var ov = o.overlap / u, longest = o.longest / u, span = hi - lo, r = o.toolDia / 2 / u;
+      if (longest <= ov * 2) return { error: 'The tiles must be longer than twice the overlap.' };
+      var n = span <= longest ? 1 : Math.ceil((span - ov) / (longest - ov));
+      var len = n === 1 ? span : (span - ov) / n + ov, step = len - ov;
+      var m = o.margin / u, hole = o.hole / u;
+      if (o.hole < o.lastDia - 1e-6) return { error: 'The holes must be at least as wide as the bit that drills them (' + o.lastDia + ' mm).' };
+      if (o.margin < o.hole + 6) return { error: 'The waste margin must be at least the hole size plus 6 mm.' };
+      var front = olo - r - m / 2, back = ohi + r + m / 2;
+      var tiles = [];
+      for (var k = 0; k < n; k++) {
+        var s = lo + k * step, e = s + len;
+        tiles.push({
+          k: k, from: k === 0 ? -Infinity : s, to: k === n - 1 ? Infinity : e, start: s, end: e,
+          // A drilling point belongs to one tile only: the middle of the overlap divides them.
+          own: [k === 0 ? -Infinity : s + ov / 2, k === n - 1 ? Infinity : e - ov / 2],
+          shift: k * step
+        });
+      }
+      var holeAt = function (k) { return lo + (k + 1) * step + ov / 2; };
+      var mk = function (along, across) { var p = {}; p[a] = along; p[b] = across; return p; };
+      tiles.forEach(function (t) {
+        t.holes = [];
+        if (t.k < n - 1) t.holes.push(mk(holeAt(t.k), front), mk(holeAt(t.k), back));
+        // The dowel pins' own holes, through into the spoilboard, where every later tile's holes land.
+        if (t.k === 0 && o.mode === 'pins' && n > 1) t.holes.push(mk(lo + ov / 2, front), mk(lo + ov / 2, back));
+        // The holes this tile is located from, as drilled (program coordinates).
+        t.from_holes = t.k > 0 ? [mk(holeAt(t.k - 1), front), mk(holeAt(t.k - 1), back)] : [];
+      });
+      var depth = o.mode === 'pins' ? -(o.thickness + 3) / u : -Math.min(6, o.thickness) / u;
+      return {
+        axis: a, other: b, n: n, len: len, step: step, overlap: ov, lo: lo, hi: hi, front: front, back: back,
+        hole: hole, depth: depth, tiles: tiles, bitDia: o.lastDia / u, reach: (len + 2 * r) * u, across: (back - front + hole) * u
+      };
+    }
+
+    /** The plain move of tile k: slid back by its shift along the split. */
+    function slide(pl, k) {
+      var t = { c: 1, s: 0, tx: 0, ty: 0 };
+      if (pl.axis === 'x') t.tx = -pl.tiles[k].shift; else t.ty = -pl.tiles[k].shift;
+      return t;
+    }
+
+    /**
+     * The move that puts tile k where its holes were found. f, b: the front and
+     * back holes as drilled (program units); F, B: where they were found (same units).
+     */
+    function located(f, b, F, B) {
+      var th = Math.atan2(B.y - F.y, B.x - F.x) - Math.atan2(b.y - f.y, b.x - f.x);
+      var c = Math.cos(th), s = Math.sin(th);
+      return { c: c, s: s, tx: F.x - (c * f.x - s * f.y), ty: F.y - (s * f.x + c * f.y), turn: th * 180 / Math.PI };
+    }
+
+    function apply(T, p) { return { x: T.c * p.x - T.s * p.y + T.tx, y: T.s * p.x + T.c * p.y + T.ty }; }
+
+    // ---------------------------------------------------------------- G-code
+
+    function num(v, inches) { var s = v.toFixed(inches ? 5 : 4).replace(/\.?0+$/, ''); return s === '-0' ? '0' : s; }
+
+    /**
+     * The program for one tile: what lies in it, moved by T. Cuts that leave
+     * the tile lift out at its edge and come back in where they re-enter.
+     */
+    function tileProgram(prog, pl, k, T, name) {
+      var tile = pl.tiles[k], a = pl.axis, I = prog.inches, f = function (v) { return num(v, I); };
+      var segs = [{ lines: [], cut: false, first: true }], seg = segs[0], act = null, lastCut = null;
+      var up = prog.clearZ, low = Math.max(prog.rapidLow, 0);
+      var emit = function (s) { seg.lines.push(s); };
+      var xy = function (p) { var w = apply(T, p); return 'X' + f(w.x) + ' Y' + f(w.y); };
+      var inside = function (p) { return p[a] >= tile.from - EPS && p[a] <= tile.to + EPS; };
+      var near = function (p, q) { return p && q && p.x !== null && q.x !== null && Math.abs(p.x - q.x) < EPS && Math.abs(p.y - q.y) < EPS; };
+      var lerp = function (p, q, t) { return { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, z: p.z === null || q.z === null ? q.z : p.z + (q.z - p.z) * t }; };
+      var cutAt = function () { lastCut = { seg: segs.length - 1, at: seg.lines.length }; seg.cut = true; };
+
+      /** Gets to p from wherever the last line left the machine: up, across, down. */
+      function reach(p, g) {
+        if (near(act, p) && act.z !== null && p.z !== null && Math.abs(act.z - p.z) < EPS) return;
+        if (near(act, p) && (p.z === null || act.z === null)) return;
+        if (!near(act, p)) {
+          if (!act || act.z === null || act.z < up - EPS) emit('G0 Z' + f(up));
+          emit('G0 ' + xy(p));
+          act = { x: p.x, y: p.y, z: act && act.z !== null && act.z > up ? act.z : up };
+        }
+        if (p.z === null || p.z >= act.z - EPS) return;
+        if (g === 0) emit('G0 Z' + f(p.z));
+        else {
+          var zr = Math.max(p.z, low);
+          if (zr < act.z - EPS) emit('G0 Z' + f(zr));
+          if (p.z < zr - EPS) emit('G1 Z' + f(p.z) + ' F' + f(prog.plungeF));
+        }
+        act.z = p.z;
+      }
+
+      /** A straight move from p to q, the part of it inside the tile. */
+      function line(g, p, q, fv) {
+        if (q.x === null || q.y === null) return;
+        if (p.x === null || p.y === null || (Math.abs(p.x - q.x) < EPS && Math.abs(p.y - q.y) < EPS)) {
+          // No sideways travel: a plunge, a lift, or a move from an unknown spot.
+          if (!inside(q)) return;
+          if (p.x === null || p.y === null) { emit('G' + g + ' ' + xy(q) + (q.z !== null ? ' Z' + f(q.z) : '') + (g ? ' F' + f(fv) : '')); act = { x: q.x, y: q.y, z: q.z }; return; }
+          if (!near(act, q)) return;
+          if (q.z === null || (act.z !== null && Math.abs(act.z - q.z) < EPS)) return;
+          emit('G' + g + ' Z' + f(q.z) + (g ? ' F' + f(fv) : ''));
+          act.z = q.z;
+          if (g && q.z <= EPS) cutAt();
+          return;
+        }
+        var d = q[a] - p[a], t0 = 0, t1 = 1;
+        if (Math.abs(d) < EPS) { if (!inside(p)) return; }
+        else {
+          var ta = (tile.from - p[a]) / d, tb = (tile.to - p[a]) / d;
+          t0 = Math.max(0, Math.min(ta, tb)); t1 = Math.min(1, Math.max(ta, tb));
+          if (t1 - t0 < 1e-9) return;
+        }
+        var s = t0 > 0 ? lerp(p, q, t0) : p, e = t1 < 1 ? lerp(p, q, t1) : q;
+        reach(s, g);
+        emit('G' + g + ' ' + xy(e) + (e.z !== null && (act.z === null || Math.abs(e.z - act.z) > EPS) ? ' Z' + f(e.z) : '') + (g ? ' F' + f(fv) : ''));
+        act = { x: e.x, y: e.y, z: e.z !== null ? e.z : act.z };
+        if (g && act.z !== null && act.z <= EPS) cutAt();
+      }
+
+      prog.steps.forEach(function (st) {
+        if (st.t === 'text') { emit(st.line); return; }
+        if (st.t === 'm6') { seg = { lines: [st.line], cut: false }; segs.push(seg); return; }
+        if (st.t === 'special') {
+          emit(st.line);
+          if (st.xy) act = null; else if (act) act.z = Infinity;
+          return;
+        }
+        if (st.rest) emit(st.rest);
+        if (st.t === 'move') { line(st.g, st.from, st.to, st.f); return; }
+        if (st.t === 'arc') {
+          var pts = arcPoints(st.arc, st.from, st.to, 0.005 / prog.u), all = pts.every(inside) && inside(st.from);
+          if (all) {
+            reach(st.from, 1);
+            var e = st.to, w = 'G' + st.g + ' ' + xy(e) + (e.z !== null && Math.abs((act.z === null ? e.z : act.z) - e.z) > EPS ? ' Z' + f(e.z) : '');
+            if (st.r !== null) w += ' R' + f(st.r);
+            else {
+              var ix = st.arc.cx - st.from.x, iy = st.arc.cy - st.from.y;
+              w += ' I' + f(T.c * ix - T.s * iy) + ' J' + f(T.s * ix + T.c * iy);
+            }
+            emit(w + ' F' + f(st.f));
+            act = { x: e.x, y: e.y, z: e.z !== null ? e.z : act.z };
+            if (act.z !== null && act.z <= EPS) cutAt();
+            return;
+          }
+          var prev = st.from;
+          pts.forEach(function (p) { line(1, prev, p, st.f); prev = p; });
+          return;
+        }
+        if (st.t === 'arc3') {
+          var last = st.from;
+          st.pts.forEach(function (p) { line(1, last, p, st.f); last = p; });
+          return;
+        }
+        if (st.t === 'cycle') {
+          var p = st.at;
+          if (p.x === null || p.y === null || !(p[a] >= tile.own[0] && p[a] < tile.own[1])) return;
+          if (!act || act.z === null || act.z < up - EPS) { emit('G0 Z' + f(up)); act = act ? { x: act.x, y: act.y, z: up } : null; }
+          var c = 'G' + st.ret + ' G' + st.g + ' ' + xy(p) + ' Z' + f(st.cz) + ' R' + f(st.cr);
+          if (st.cq !== null && (st.g === 73 || st.g === 83)) c += ' Q' + f(st.cq);
+          if (st.cp !== null && (st.g === 82 || st.g === 86 || st.g === 89)) c += ' P' + num(st.cp, false);
+          emit(c + ' F' + f(st.f));
+          emit('G80');
+          act = { x: p.x, y: p.y, z: st.ret === 99 ? st.cr : up };
+          cutAt();
+        }
+      });
+
+      // The locator holes, drilled right after the last cut, with the bit that made it.
+      if (tile.holes.length) {
+        var at = lastCut || { seg: segs.length - 1, at: seg.lines.length };
+        var holes = holeLines(prog, pl, tile.holes, T);
+        Array.prototype.splice.apply(segs[at.seg].lines, [at.at, 0].concat(holes));
+        segs[at.seg].cut = true;
+      }
+
+      var out = ['(Tiling: tile ' + (k + 1) + ' of ' + pl.n + ', ' + String(name).replace(/[()]/g, '') + ')'];
+      segs.forEach(function (s) {
+        if (s.first || s.cut) { for (var i = 0; i < s.lines.length; i++) out.push(s.lines[i]); return; }
+        // A tool this tile doesn't use is not changed to; the program's end stays.
+        s.lines.forEach(function (l) { if (/(^|[^0-9.])M0?(2|5|9|30)(?![0-9])/.test(splitLine(l).code)) out.push(l); });
+      });
+      return out.join('\n');
+    }
+
+    /** Bores each hole: a helix down when it is wider than the bit, else a plunge. */
+    function holeLines(prog, pl, holes, T) {
+      var I = prog.inches, f = function (v) { return num(v, I); }, out = ['(Locator holes)'];
+      var dia = pl.bitDia || 0, rr = (pl.hole - dia) / 2, up = prog.clearZ, low = Math.max(prog.rapidLow, 0);
+      var pitch = Math.max(0.2 / prog.u, Math.min(1 / prog.u, dia / 4 || 1 / prog.u));
+      var place = function (p) { var w = apply(T, p); return 'X' + f(w.x) + ' Y' + f(w.y); };
+      out.push('G90 G17', 'G0 Z' + f(up));
+      holes.forEach(function (h) {
+        if (rr < 0.05 / prog.u) {
+          out.push('G0 ' + place(h), 'G0 Z' + f(low), 'G1 Z' + f(pl.depth) + ' F' + f(prog.plungeF), 'G0 Z' + f(up));
+          return;
+        }
+        var s = { x: h.x + rr, y: h.y }, w = apply(T, { x: -rr, y: 0 }), ix = w.x - T.tx, iy = w.y - T.ty;
+        out.push('G0 ' + place(s), 'G0 Z' + f(low), 'G1 Z0 F' + f(prog.plungeF));
+        var z = 0;
+        while (z > pl.depth + EPS) {
+          z = Math.max(pl.depth, z - pitch);
+          out.push('G2 ' + place(s) + ' Z' + f(z) + ' I' + f(ix) + ' J' + f(iy) + ' F' + f(prog.cutF));
+        }
+        out.push('G2 ' + place(s) + ' I' + f(ix) + ' J' + f(iy) + ' F' + f(prog.cutF), 'G1 ' + place(h) + ' F' + f(prog.cutF), 'G0 Z' + f(up));
+      });
+      return out;
+    }
+
+    return { readProgram: readProgram, plan: plan, slide: slide, located: located, apply: apply, tileProgram: tileProgram, num: num };
+  })();
+  // ==== core end ====
+
+  var PLUGIN = 'com.ncsender.tiling', root = document.getElementById('tl-root');
+  var BASE = window.ncSender && typeof window.ncSender.getApiBaseUrl === 'function' ? window.ncSender.getApiBaseUrl(FALLBACK_PORT) : '';
+  var alive = function () { return root.isConnected; };
+  var getJson = function (path) { return fetch(BASE + path).then(function (r) { if (!r.ok) throw new Error(path); return r.json(); }); };
+  var closeDialog = function () { window.postMessage({ type: 'close-plugin-dialog' }, '*'); };
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  var $ = function (id) { return document.getElementById('tl-' + id); };
+
+  function note(title, text, acts) {
+    root.innerHTML = '<div class="tl-note"><h2></h2><p></p></div><div class="tl-foot"><span style="flex:1"></span></div>';
+    root.querySelector('h2').textContent = title;
+    root.querySelector('p').textContent = text;
+    var foot = root.querySelector('.tl-foot');
+    (acts || []).concat([['Close', closeDialog]]).forEach(function (a) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = a[0]; b.onclick = a[1]; foot.appendChild(b);
+    });
+  }
+
+  // ---------------------------------------------------------------- settings
+
+  var cfg = {
+    axis: 'x', overlap: 25, longest: null, mode: 'probe', hole: 10, margin: 30, thickness: null, session: null
+  };
+  (function () {
+    var s = savedConfig || {};
+    if (s.axis === 'y') cfg.axis = 'y';
+    if (s.mode === 'pins') cfg.mode = 'pins';
+    ['overlap', 'longest', 'hole', 'margin', 'thickness'].forEach(function (k) { if (typeof s[k] === 'number' && s[k] > 0) cfg[k] = s[k]; });
+    if (s.session && typeof s.session === 'object') cfg.session = s.session;
+  })();
+  function save() {
+    fetch(BASE + '/api/plugins/' + PLUGIN + '/settings', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg)
+    }).catch(function () {});
+  }
+
+  var ms = {}, sender = '', imperial = false, U = 1, unit = 'mm', safeZ = -5, ball = 2, toolList = [];
+  var source = null, prog = null, pl = null, dias = null, busy = false, message = '', bad = false;
+
+  function show(mm, digits) { return String(parseFloat((mm / U).toFixed(digits === undefined ? (imperial ? 3 : 1) : digits))); }
+  function len(mm) { return show(mm) + ' ' + unit; }
+  function triple(s) { var a = String(s || '').split(',').map(Number); return { x: a[0] || 0, y: a[1] || 0, z: a[2] || 0 }; }
+  function spindle() { return triple(ms.WPos); }
+  function ready() { return !!ms.connected && ms.status === 'Idle' && !/running|tool|prob|homing|alarm|hold/i.test(sender); }
+  function hash(text) { var h = 5381; for (var i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + ':' + text.length; }
+
+  function diaOf(t) {
+    var hit = toolList.filter(function (x) { return x.toolId === t; })[0] || toolList.filter(function (x) { return x.toolId == null && x.toolNumber === t; })[0];
+    return hit && hit.diameter > 0 ? hit.diameter : null;
+  }
+  function bits() {
+    var known = prog.tools.map(diaOf), guessed = known.some(function (d) { return !d; });
+    var all = known.map(function (d) { return d || 6.35; });
+    return { widest: Math.max.apply(null, all.concat([0])), last: all[all.length - 1] || 6.35, guessed: guessed };
+  }
+  function travel(axis) { var t = axis === 'y' ? ms.maxTravelY : ms.maxTravelX; return t > 0 ? t : null; }
+  function longestMax() { var t = travel(cfg.axis); return t ? Math.max(100, Math.floor(t - dias.widest - 10)) : null; }
+  function longest() { var m = longestMax(); return cfg.longest ? (m ? Math.min(cfg.longest, m) : cfg.longest) : (m || 600); }
+  function thickness() { return cfg.thickness || Math.max(1, -prog.minZ * prog.u); }
+  function opts() {
+    return { axis: cfg.axis, longest: longest(), overlap: cfg.overlap, margin: cfg.margin, hole: cfg.hole, toolDia: dias.widest, lastDia: dias.last, mode: cfg.mode, thickness: thickness() };
+  }
+
+  // ----------------------------------------------------------------- machine
+
+  function send(cmd) {
+    return fetch(BASE + '/api/send-command', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: cmd, meta: { sourceId: 'plugin', plugin: PLUGIN } })
+    }).then(function (r) { return r.json(); }).then(function (r) {
+      if (r && (r.error || r.success === false || r.status === 'error' || r.status === 'skipped')) {
+        throw new Error((r.error && r.error.message) || r.message || (typeof r.error === 'string' ? r.error : '') || r.reason || 'The move was refused');
+      }
+      return r;
+    });
+  }
+  function feed(axis) { var f = ms['maxFeedrate' + axis] || ms.maxFeedrate || 1000; return Math.round(f); }
+  var f3 = function (v) { return v.toFixed(3); };
+
+  /** Resolves once the machine has stopped moving. */
+  function idle() {
+    var t0 = Date.now();
+    return new Promise(function (ok, no) {
+      (function look() {
+        getJson('/api/server-state').then(function (s) {
+          onState(s);
+          var moving = /jog|run|home/i.test(ms.status || '') || ms.isProbing || /prob/i.test(sender);
+          if (ms.status === 'Idle' && !moving) return ok();
+          if (/alarm/i.test(ms.status || '')) return no(new Error('The machine is in alarm. Clear it, then try again.'));
+          if (Date.now() - t0 > 180000) return no(new Error('The machine did not stop moving.'));
+          setTimeout(look, 250);
+        }).catch(function () { setTimeout(look, 500); });
+      })();
+    });
+  }
+
+  /** Lift to the safe height. */
+  function lift() {
+    var homed = !!ms.homed;
+    return send(homed ? '$J=G53 G21 G90 Z' + f3(safeZ) + ' F' + feed('Z') : '$J=G21 G90 Z' + f3(Math.max(5, prog.clearZ * prog.u)) + ' F' + feed('Z')).then(idle);
+  }
+
+  /** Lift, then travel to p (work coordinates, mm). */
+  function goTo(p) {
+    var wco = triple(ms.WCO);
+    return lift().then(function () {
+      return send('$J=G53 G21 G90 X' + f3(p.x + wco.x) + ' Y' + f3(p.y + wco.y) + ' F' + Math.min(feed('X'), feed('Y')));
+    }).then(idle);
+  }
+
+  function onState(s) {
+    if (!s) return;
+    if (s.machineState) for (var k in s.machineState) ms[k] = s.machineState[k];
+    if (s.senderStatus) sender = s.senderStatus;
+    dro();
+  }
+  function onMessage(e) {
+    if (!alive()) { window.removeEventListener('message', onMessage); return; }
+    if (e.data && e.data.type === 'server-state-update') onState(e.data.state);
+  }
+  window.addEventListener('message', onMessage);
+  var poll = setInterval(function () {
+    if (!alive()) { clearInterval(poll); return; }
+    getJson('/api/server-state').then(onState).catch(function () {});
+  }, 500);
+
+  function dro() {
+    var box = $('dro');
+    if (!box) return;
+    var p = spindle();
+    box.innerHTML = ['X', 'Y', 'Z'].map(function (a) { return '<div><span>' + a + '</span><b>' + show(p[a.toLowerCase()], imperial ? 4 : 3) + '</b></div>'; }).join('');
+  }
+
+  // ----------------------------------------------------------------- preview
+
+  /** The toolpath, thinned so a large carving still draws quickly. */
+  function thin(strokes) {
+    var total = strokes.reduce(function (n, s) { return n + s.length; }, 0), each = Math.max(1, Math.ceil(total / 4000));
+    return strokes.map(function (s) { return s.filter(function (_, i) { return i % each === 0 || i === s.length - 1; }); });
+  }
+
+  function previewSvg(p, mark) {
+    var u = prog.u, r = dias.widest / 2 / u, a = p.axis;
+    var holes = [];
+    p.tiles.forEach(function (t) { t.holes.forEach(function (h) { holes.push(h); }); });
+    var m = cfg.margin / u;
+    var box = a === 'x'
+      ? { x0: prog.x0 - r, x1: prog.x1 + r, y0: p.front - m / 2, y1: p.back + m / 2 }
+      : { x0: p.front - m / 2, x1: p.back + m / 2, y0: prog.y0 - r, y1: prog.y1 + r };
+    // Drawn about 900 units across its longest side; the view is then fitted to what is drawn.
+    var k = 900 / Math.max(box.x1 - box.x0, box.y1 - box.y0);
+    var X = function (x) { return (x - box.x0) * k; }, Y = function (y) { return (box.y1 - y) * k; };
+    var bb = { x0: 0, y0: 0, x1: (box.x1 - box.x0) * k, y1: (box.y1 - box.y0) * k };
+    var ext = function (x0, y0, x1, y1) { bb.x0 = Math.min(bb.x0, x0); bb.y0 = Math.min(bb.y0, y0); bb.x1 = Math.max(bb.x1, x1); bb.y1 = Math.max(bb.y1, y1); };
+    var rect = function (x0, y0, x1, y1, attrs) { return '<rect x="' + X(x0).toFixed(1) + '" y="' + Y(y1).toFixed(1) + '" width="' + ((x1 - x0) * k).toFixed(1) + '" height="' + ((y1 - y0) * k).toFixed(1) + '" ' + attrs + '/>'; };
+    var o = [];
+    o.push(rect(box.x0, box.y0, box.x1, box.y1, 'fill="var(--tl-wood)" stroke="var(--tl-line)"'));
+    p.tiles.forEach(function (t, i) {
+      var s = Math.max(t.start, a === 'x' ? box.x0 : box.y0), e = Math.min(t.end, a === 'x' ? box.x1 : box.y1);
+      if (p.n === 1) { s = a === 'x' ? box.x0 : box.y0; e = a === 'x' ? box.x1 : box.y1; }
+      var fill = 'fill="' + (i % 2 ? 'var(--tl-tile-b)' : 'var(--tl-tile-a)') + '"' + (mark !== undefined && mark !== i ? ' opacity="0.35"' : '');
+      o.push(a === 'x' ? rect(s, box.y0, e, box.y1, fill) : rect(box.x0, s, box.x1, e, fill));
+      if (i > 0) {
+        var os = t.start, oe = t.start + p.overlap;
+        o.push(a === 'x' ? rect(os, box.y0, oe, box.y1, 'fill="var(--tl-overlap)" opacity="0.8"') : rect(box.x0, os, box.x1, oe, 'fill="var(--tl-overlap)" opacity="0.8"'));
+      }
+      var mid = (s + e) / 2, label = 'Tile ' + (i + 1);
+      if (a === 'x') { o.push('<text x="' + X(mid).toFixed(1) + '" y="' + (Y(box.y0) + 22).toFixed(1) + '" text-anchor="middle" font-size="15" font-weight="600">' + label + '</text>'); ext(0, 0, 0, Y(box.y0) + 28); }
+      else { o.push('<text x="' + (X(box.x1) + 8).toFixed(1) + '" y="' + (Y(mid) + 5).toFixed(1) + '" font-size="15" font-weight="600">' + label + '</text>'); ext(0, 0, X(box.x1) + 60, 0); }
+    });
+    thin(prog.strokes).forEach(function (s) {
+      if (s.length < 2) return;
+      o.push('<polyline fill="none" stroke="var(--color-text-primary)" stroke-width="1.2" stroke-linejoin="round" points="' + s.map(function (q) { return X(q.x).toFixed(1) + ',' + Y(q.y).toFixed(1); }).join(' ') + '"/>');
+    });
+    holes.forEach(function (h) {
+      o.push('<circle cx="' + X(h.x).toFixed(1) + '" cy="' + Y(h.y).toFixed(1) + '" r="' + Math.max(3.5, p.hole / 2 * k).toFixed(1) + '" fill="var(--color-surface)" stroke="var(--color-text-primary)" stroke-width="1.6"/>');
+    });
+    var t = travel(a), t2 = travel(a === 'x' ? 'y' : 'x');
+    if (t) {
+      var tx = t / u, ty = (t2 || 0) / u, sx = a === 'x' ? box.x0 : box.x0, sy = a === 'x' ? box.y0 : box.y0;
+      var tw = a === 'x' ? tx : (ty || box.x1 - box.x0), th = a === 'x' ? (ty || box.y1 - box.y0) : tx;
+      o.push('<rect x="' + (X(sx) - 3).toFixed(1) + '" y="' + (Y(sy + th) - 3).toFixed(1) + '" width="' + (tw * k + 6).toFixed(1) + '" height="' + (th * k + 6).toFixed(1) + '" fill="none" stroke="var(--tl-travel)" stroke-width="1.6" stroke-dasharray="6 4"/>');
+      o.push('<text x="' + X(sx).toFixed(1) + '" y="' + (Y(sy + th) - 10).toFixed(1) + '" font-size="13" style="fill:var(--tl-travel)">Machine travel ' + show(t) + (t2 ? ' × ' + show(t2) : '') + ' ' + unit + '</text>');
+      ext(X(sx) - 3, Y(sy + th) - 26, X(sx) + tw * k + 3, Y(sy) + 3);
+    }
+    var gap = 24;
+    fit = [bb.x0 - gap, bb.y0 - gap, bb.x1 - bb.x0 + 2 * gap, bb.y1 - bb.y0 + 2 * gap];
+    var vb = (view || fit).map(function (v) { return v.toFixed(1); }).join(' ');
+    return '<svg id="tl-svg" viewBox="' + vb + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="The program split into ' + p.n + ' tiles">' + o.join('') + '</svg>';
+  }
+
+  // The preview's view box: fitted to the drawing until the user zooms or pans.
+  var fit = null, view = null;
+  function panZoom() {
+    var svg = $('svg');
+    if (!svg) return;
+    var setBox = function (v) { view = v; svg.setAttribute('viewBox', v.map(function (n) { return n.toFixed(2); }).join(' ')); };
+    var cur = function () { return (view || fit).slice(); };
+    // Where a screen point lands in the drawing, with the aspect kept (meet).
+    var toWorld = function (cx, cy) {
+      var r = svg.getBoundingClientRect(), v = cur(), sc = Math.min(r.width / v[2], r.height / v[3]);
+      var ox = (r.width - v[2] * sc) / 2, oy = (r.height - v[3] * sc) / 2;
+      return { x: v[0] + (cx - r.left - ox) / sc, y: v[1] + (cy - r.top - oy) / sc, sc: sc };
+    };
+    var zoomAt = function (cx, cy, f) {
+      var v = cur(), w = toWorld(cx, cy), nw = v[2] * f, nh = v[3] * f;
+      if (nw > fit[2] * 6 || nw < fit[2] / 30) return;
+      setBox([w.x - (w.x - v[0]) * f, w.y - (w.y - v[1]) * f, nw, nh]);
+    };
+    svg.addEventListener('wheel', function (e) { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(e.deltaY * 0.0015)); }, { passive: false });
+    var pts = {}, last = null, pinch = null;
+    svg.addEventListener('pointerdown', function (e) { svg.setPointerCapture(e.pointerId); pts[e.pointerId] = { x: e.clientX, y: e.clientY }; last = { x: e.clientX, y: e.clientY }; pinch = null; });
+    svg.addEventListener('pointermove', function (e) {
+      if (!pts[e.pointerId]) return;
+      pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+      var ids = Object.keys(pts);
+      if (ids.length === 2) {
+        var a = pts[ids[0]], b = pts[ids[1]], d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinch) zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, pinch / d);
+        pinch = d;
+        return;
+      }
+      var v = cur(), sc = toWorld(e.clientX, e.clientY).sc;
+      setBox([v[0] - (e.clientX - last.x) / sc, v[1] - (e.clientY - last.y) / sc, v[2], v[3]]);
+      last = { x: e.clientX, y: e.clientY };
+    });
+    var up = function (e) { delete pts[e.pointerId]; pinch = null; var ids = Object.keys(pts); last = ids.length ? pts[ids[0]] : null; };
+    svg.addEventListener('pointerup', up);
+    svg.addEventListener('pointercancel', up);
+    svg.addEventListener('dblclick', function () { view = null; svg.setAttribute('viewBox', fit.join(' ')); });
+    var b = $('fit');
+    if (b) b.onclick = function () { view = null; svg.setAttribute('viewBox', fit.join(' ')); };
+  }
+
+  var legend = '<div class="tl-legend"><span><i style="background:var(--tl-tile-a)"></i>Tile</span><span><i style="background:var(--tl-overlap)"></i>Overlap, cut by both tiles</span>' +
+    '<span><i style="border:2px solid var(--color-text-primary);border-radius:50%;width:11px;height:11px"></i>Locator hole</span>' +
+    '<span><i style="border-top:2px dashed var(--tl-travel);height:0;width:14px;border-radius:0"></i>Machine travel</span>' +
+    '<button type="button" id="tl-fit" class="tl-fit" title="Scroll to zoom, drag to move. Double-click to fit.">Fit</button></div>';
+
+  // ------------------------------------------------------------------- setup
+
+  function stepper(id, label, mm, aria) {
+    return '<div class="tl-row"><label for="tl-in-' + id + '">' + label + ' (' + unit + ')</label><div class="tl-nst">' +
+      '<button type="button" tabindex="-1" data-dn="' + id + '" aria-label="Less ' + aria + '">−</button>' +
+      '<input id="tl-in-' + id + '" data-in="' + id + '" type="number" inputmode="decimal" step="any" value="' + show(mm, imperial ? 3 : 2) + '">' +
+      '<button type="button" tabindex="-1" data-up="' + id + '" aria-label="More ' + aria + '">+</button></div></div>';
+  }
+  // Steps in the user's own units.
+  var STEP = { overlap: [5, 6.35], longest: [10, 12.7], hole: [1, 1.5875], margin: [5, 6.35], thickness: [0.5, 0.79375] };
+  var LIMIT = { overlap: [5, 200], longest: [100, 5000], hole: [3, 40], margin: [10, 200], thickness: [1, 200] };
+
+  function setup() {
+    var o = opts(), p = TL.plan(prog, o), fits = !p.error && p.n === 1;
+    pl = p;
+    var t = travel(cfg.axis), t2 = travel(cfg.axis === 'x' ? 'y' : 'x'), u = prog.u;
+    var size = (prog.x1 - prog.x0) * u + dias.widest, size2 = (prog.y1 - prog.y0) * u + dias.widest;
+    var spanMm = cfg.axis === 'x' ? size : size2;
+    var why = '', stop = false;
+    if (p.error) { why = p.error; stop = true; }
+    else if (fits) { why = 'The program already fits the machine along ' + cfg.axis.toUpperCase() + '. Nothing to split.'; stop = true; }
+    else if (t2 && p.across > t2) { why = 'The locator holes are ' + len(p.across) + ' apart across the board, more than the machine\'s ' + (cfg.axis === 'x' ? 'Y' : 'X') + ' travel (' + len(t2) + '). Use a smaller waste margin.'; stop = true; }
+    else if (dias.guessed) why = 'A bit\'s size is not in the tool library, so 6.35 mm was assumed for it.';
+    else if (!t) why = 'The machine travel is not known, so the tiles are ' + len(longest()) + ' long. Set the longest tile to suit the machine.';
+    var mat = !p.error ? (cfg.axis === 'x' ? [size, (p.back - p.front) * u + cfg.margin] : [(p.back - p.front) * u + cfg.margin, size2]) : null;
+
+    root.innerHTML =
+      '<div class="tl-head"><h2>Tiling</h2><span class="tl-chip">' + esc(source.name) + ' · ' + show(size) + ' × ' + show(size2) + ' ' + unit + '</span>' +
+      (t && spanMm > t ? '<span class="tl-chip tl-chip-warn">' + len(spanMm - t) + ' longer than the machine travel</span>' : '') +
+      '<button type="button" class="tl-close" id="tl-x" aria-label="Close"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></button></div>' +
+      '<div class="tl-mid"><div class="tl-left"><div class="tl-view">' + legend + (p.error ? '' : previewSvg(p)) + '</div>' +
+      (p.error || fits ? '' : '<div class="tl-stats"><div class="tl-stat"><div>Tiles</div><div>' + p.n + ' programs</div></div>' +
+        '<div class="tl-stat"><div>Slide the board by</div><div>' + len(p.step * u) + ' each time</div></div>' +
+        '<div class="tl-stat"><div>Material needed</div><div>' + show(mat[0]) + ' × ' + show(mat[1]) + ' ' + unit + '</div></div></div>') +
+      '</div><div class="tl-side">' +
+      '<div><div class="tl-label">Split along</div><div class="tl-seg" role="group" aria-label="Split along">' +
+        '<button type="button" data-axis="x" aria-pressed="' + (cfg.axis === 'x') + '">X</button><button type="button" data-axis="y" aria-pressed="' + (cfg.axis === 'y') + '">Y</button></div></div>' +
+      stepper('overlap', 'Overlap', cfg.overlap, 'overlap') +
+      stepper('longest', 'Longest tile', longest(), 'tile length') +
+      '<div class="tl-rule"></div>' +
+      '<div><div class="tl-label">Locators</div><div class="tl-seg" role="group" aria-label="Locators">' +
+        '<button type="button" data-mode="pins" aria-pressed="' + (cfg.mode === 'pins') + '">Dowel pins</button><button type="button" data-mode="probe" aria-pressed="' + (cfg.mode === 'probe') + '">Probe the holes</button></div>' +
+        '<p class="tl-hint">' + (cfg.mode === 'pins'
+          ? 'Tile 1 drills two pin holes through the board into the spoilboard. Each tile drills two more at its end. Slide the board until those sit on dowel pins in the pin holes.'
+          : 'Each tile drills two holes in the waste at its end. After you slide the board, the 3D probe finds them and the next tile is moved and turned to match.') + '</p></div>' +
+      stepper('hole', 'Hole size', cfg.hole, 'hole size') +
+      stepper('margin', 'Waste margin', cfg.margin, 'margin') +
+      stepper('thickness', 'Material thickness', thickness(), 'thickness') +
+      '</div></div>' +
+      '<div class="tl-foot"><p' + (stop ? ' class="tl-bad"' : '') + ' id="tl-msg">' + esc(message || why) + '</p><button type="button" id="tl-cancel">Cancel</button>' +
+      '<button type="button" class="tl-primary" id="tl-make"' + (stop || busy ? ' disabled' : '') + '>Make ' + (p.error ? '' : p.n + ' ') + 'tiles</button></div>';
+
+    $('x').onclick = closeDialog; $('cancel').onclick = closeDialog;
+    panZoom();
+    root.querySelectorAll('[data-axis]').forEach(function (b) { b.onclick = function () { cfg.axis = b.dataset.axis; cfg.longest = null; view = null; message = ''; save(); setup(); }; });
+    root.querySelectorAll('[data-mode]').forEach(function (b) { b.onclick = function () { cfg.mode = b.dataset.mode; message = ''; save(); setup(); }; });
+    var current = function (id) { return id === 'longest' ? longest() : id === 'thickness' ? thickness() : cfg[id]; };
+    var put = function (id, mm) {
+      var lim = LIMIT[id];
+      if (id === 'longest' && longestMax()) lim = [lim[0], longestMax()];
+      cfg[id] = Math.min(lim[1], Math.max(lim[0], parseFloat(mm.toFixed(4))));
+      var box = $('in-' + id);
+      if (box) box.value = show(cfg[id], imperial ? 3 : 2);
+    };
+    // Press steps once; holding repeats. The preview follows when it is let go.
+    var holdDelay = null, holdRepeat = null, held = null;
+    var release = function () {
+      if (holdDelay) clearTimeout(holdDelay);
+      if (holdRepeat) clearInterval(holdRepeat);
+      holdDelay = holdRepeat = null;
+      if (held) { held = null; message = ''; save(); setup(); }
+    };
+    // After a moment each jump is ten steps, then a hundred (never more than a fifth of the range).
+    var nudge = function (id, dir, times) {
+      var st = STEP[id][imperial ? 1 : 0], lim = LIMIT[id], n = times || 1;
+      while (n > 1 && st * n * 5 > lim[1] - lim[0]) n /= 10;
+      var size = st * Math.max(1, n);
+      put(id, (dir > 0 ? Math.floor(current(id) / size + 1e-6) + 1 : Math.ceil(current(id) / size - 1e-6) - 1) * size);
+    };
+    var hold = function (id, dir) {
+      release();
+      held = id; nudge(id, dir);
+      var count = 0;
+      holdDelay = setTimeout(function () {
+        holdRepeat = setInterval(function () { count++; nudge(id, dir, count >= 16 ? 100 : count >= 8 ? 10 : 1); }, 120);
+      }, 400);
+    };
+    root.querySelectorAll('[data-up],[data-dn]').forEach(function (b) {
+      var id = b.dataset.up || b.dataset.dn, dir = b.dataset.up ? 1 : -1;
+      b.addEventListener('pointerdown', function (e) { e.preventDefault(); hold(id, dir); });
+      b.addEventListener('pointerup', release);
+      b.addEventListener('pointerleave', release);
+      b.addEventListener('pointercancel', release);
+      b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+      b.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); nudge(id, dir); message = ''; save(); setup(); } });
+    });
+    root.querySelectorAll('[data-in]').forEach(function (box) {
+      var id = box.dataset.in;
+      box.addEventListener('change', function () {
+        var v = parseFloat(box.value);
+        if (box.value.trim() === '' || isNaN(v)) { box.value = show(current(id), imperial ? 3 : 2); return; }
+        put(id, v * U); message = ''; save(); setup();
+      });
+      box.addEventListener('keydown', function (e) { if (e.key === 'Enter') box.blur(); });
+    });
+    $('make').onclick = make;
+  }
+
+  function tileName(k, n) { return source.name.replace(/\.[^.]+$/, '') + '_tile' + (k + 1) + 'of' + n + '.nc'; }
+
+  function load(k, T) {
+    var code = TL.tileProgram(prog, pl, k, T, source.name);
+    return fetch(BASE + '/api/gcode-files/load-temp', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: code, filename: tileName(k, pl.n), sourceFile: source.file })
+    }).then(function (r) { if (!r.ok) throw new Error('The tile could not be loaded. Try again.'); });
+  }
+
+  function make() {
+    if (busy) return;
+    busy = true; $('make').disabled = true;
+    cfg.session = { name: source.name, file: source.file, hash: hash(source.content), opts: opts(), n: pl.n, next: 1 };
+    window.__ncTiling = { source: source };
+    load(0, TL.slide(pl, 0)).then(function () { save(); closeDialog(); }).catch(function (e) {
+      busy = false; cfg.session = null; message = e.message; setup();
+    });
+  }
+
+  // --------------------------------------------------------------- next tile
+
+  var sel = 1, found = { front: null, back: null }, doing = '';
+
+  function nextView() {
+    var s = cfg.session, n = s.n, u = prog.u, a = pl.axis;
+    if (sel >= n) sel = n - 1;
+    var t = pl.tiles[sel], slideBy = len(pl.step * u);
+    var nominal = TL.slide(pl, sel), exp = t.from_holes.map(function (h) { var w = TL.apply(nominal, h); return { x: w.x * u, y: w.y * u }; });
+    var both = found.front && found.back, fit = both ? fitted() : null;
+    var dir = a === 'x' ? 'to the left (toward X−)' : 'toward the front (toward Y−)';
+
+    var list = '';
+    for (var i = 0; i < n; i++) {
+      var state = i < s.next ? 'Loaded before' : i === s.next ? 'Next' : '';
+      list += '<button type="button" class="tl-tile" data-tile="' + i + '" aria-pressed="' + (i === sel) + '"><em>' + (i < s.next ? '✓' : i + 1) + '</em><span>Tile ' + (i + 1) + (state ? '<small>' + state + '</small>' : '') + '</span></button>';
+    }
+
+    var cards = '';
+    if (sel === 0) {
+      cards += card(1, true, 'Set the work zero as for the original program', '<p>Tile 1 cuts where the original program would, and drills the locator holes at its end.</p>');
+    } else {
+      cards += card(1, false, 'Slide the board ' + slideBy + ' ' + dir, '<p>Tile ' + sel + ' must have run to the end: its locator holes are drilled last. Keep the board straight as you slide it.</p>');
+      if (pl.tiles[0] && s.opts.mode === 'pins') {
+        cards += card(2, false, 'Seat the holes on the dowel pins', '<p>Put dowel pins in the two pin holes tile 1 drilled in the spoilboard, then lower the board so the holes from tile ' + sel + ' drop onto them. Clamp it down.</p>');
+      } else {
+        var holeBox = function (key, label, at) {
+          var got = found[key];
+          return '<div class="tl-hole"><b>' + label + '</b><small>' + (got ? 'Found at X ' + show(got.x, 2) + ' · Y ' + show(got.y, 2) : doing === key ? 'Probing…' : 'Expected near X ' + show(at.x, 1) + ' · Y ' + show(at.y, 1)) + '</small>' +
+            '<div><button type="button" data-go="' + key + '"' + (busy ? ' disabled' : '') + '>Go to hole</button><button type="button" data-probe="' + key + '"' + (busy ? ' disabled' : '') + '>Probe here</button></div></div>';
+        };
+        var backAt = found.front ? { x: found.front.x + exp[1].x - exp[0].x, y: found.front.y + exp[1].y - exp[0].y } : exp[1];
+        var body = '<p>Put the 3D probe in, with its length measured. Go to each hole and jog until the probe is over it, then press Probe here. The probe goes down until it is 3 mm into the hole, and stops if it touches the board.</p>' +
+          '<div class="tl-holes">' + holeBox('front', a === 'x' ? 'Front hole' : 'Left hole', exp[0]) + holeBox('back', a === 'x' ? 'Back hole' : 'Right hole', backAt) + '</div>' +
+          (fit ? '<p>' + (fit.error ? '<span style="color:var(--tl-warn)">' + esc(fit.error) + '</span>' : 'The board is off by X ' + show(fit.dx, 2) + ' · Y ' + show(fit.dy, 2) + ' ' + unit + ' and turned ' + fit.turn.toFixed(2) + '°. Tile ' + (sel + 1) + ' is moved and turned to match.') + '</p>' : '') +
+          '<div class="tl-jog"><div class="tl-dro" id="tl-dro"></div><nc-step-control></nc-step-control><nc-jog-control></nc-jog-control></div>';
+        cards += card(2, !both || (fit && fit.error), 'Find the locator holes', body);
+      }
+    }
+    var canLoad = sel === 0 || s.opts.mode === 'pins' || (both && fit && !fit.error);
+    cards += '<div class="tl-card' + (canLoad ? ' tl-now' : '') + '"><div class="tl-card-head"><span class="tl-num">' + (sel === 0 ? 2 : 3) + '</span><h3>Load tile ' + (sel + 1) + '</h3>' +
+      '<button type="button" class="tl-primary" id="tl-load" style="margin-left:auto"' + (canLoad && !busy ? '' : ' disabled') + '>Load tile ' + (sel + 1) + '</button></div></div>';
+
+    root.innerHTML =
+      '<div class="tl-head"><h2>Tiling</h2><span class="tl-chip">' + esc(s.name) + '</span><span class="tl-chip tl-chip-on">Tile ' + (sel + 1) + ' of ' + n + '</span>' +
+      '<button type="button" class="tl-close" id="tl-x" aria-label="Close"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></button></div>' +
+      '<div class="tl-mid"><div class="tl-tiles"><h3>TILES</h3>' + list + '<button type="button" id="tl-over" style="margin-top:auto">Start over</button></div>' +
+      '<div class="tl-steps">' + cards + '</div></div>' +
+      '<div class="tl-foot"><p id="tl-msg"' + (bad ? ' class="tl-bad"' : '') + '>' + esc(message) + '</p><button type="button" id="tl-cancel">Close</button></div>';
+
+    $('x').onclick = closeDialog; $('cancel').onclick = closeDialog;
+    $('over').onclick = function () { cfg.session = null; save(); message = ''; bad = false; setup(); };
+    root.querySelectorAll('[data-tile]').forEach(function (b) { b.onclick = function () { sel = +b.dataset.tile; found = { front: null, back: null }; message = ''; bad = false; nextView(); }; });
+    root.querySelectorAll('[data-go]').forEach(function (b) { b.onclick = function () { goHole(b.dataset.go, b.dataset.go === 'front' ? exp[0] : backAt); }; });
+    root.querySelectorAll('[data-probe]').forEach(function (b) { b.onclick = function () { probeHole(b.dataset.probe); }; });
+    $('load').onclick = loadNext;
+    dro();
+  }
+
+  function card(n, now, title, body) {
+    return '<div class="tl-card' + (now ? ' tl-now' : '') + '"><div class="tl-card-head"><span class="tl-num">' + n + '</span><h3>' + esc(title) + '</h3></div>' + body + '</div>';
+  }
+
+  function say(text, isBad) { message = text; bad = !!isBad; var m = $('msg'); if (m) { m.textContent = text; m.className = isBad ? 'tl-bad' : ''; } }
+
+  function goHole(key, at) {
+    if (!ready()) { say(ms.connected ? 'The machine is busy.' : 'The machine is not connected.', true); return; }
+    if (!ms.homed && (ms.homingCycle & 4)) { say('Home the machine first, or jog to the hole.', true); return; }
+    busy = true; say(''); nextView();
+    goTo(at).then(function () { busy = false; nextView(); }, function (e) { busy = false; say(e.message, true); nextView(); });
+  }
+
+  /** The 3D probe's centre-of-a-hole routine, from where the probe is now. */
+  function probeHole(key) {
+    if (!ready()) { say(ms.connected ? 'The machine is busy.' : 'The machine is not connected.', true); return; }
+    busy = true; doing = key; say(''); nextView();
+    var before = triple(ms.WCO);
+    // The routine's first move is a probing move straight down: from where the
+    // probe is to 3 mm below the top. It stops on anything it touches on the way.
+    var drop = Math.max(3, spindle().z + 3);
+    Promise.resolve().then(function () {
+      return fetch(BASE + '/api/probe/start', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ options: {
+          probeType: '3d-probe', probingAxis: 'Center - Inner', xDimension: cfg.session.opts.hole, yDimension: cfg.session.opts.hole,
+          toolDiameter: ball, rapidMovement: 500, zPlunge: drop, measureOnly: true
+        } })
+      }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { if (!r.ok || b.success === false) throw new Error(b.error || b.message || 'Probing failed.'); return b; }); });
+    }).then(function (b) {
+      return idle().then(function () {
+        if (b.centerX != null && b.centerY != null) return { x: b.centerX, y: b.centerY };
+        // Without a measure-only probe the routine zeroes on the centre: put the zero back.
+        var m = triple(ms.MPos), c = { x: m.x - before.x, y: m.y - before.y };
+        return send('G21 G10 L20 P0 X' + f3(c.x) + ' Y' + f3(c.y)).then(function () { return c; });
+      });
+    }).then(function (c) {
+      found[key] = c;
+      return lift();
+    }).then(function () { busy = false; doing = ''; nextView(); }, function (e) { busy = false; doing = ''; say(e.message, true); nextView(); });
+  }
+
+  /** The move that matches the holes found, with how far off and turned the board is. */
+  function fitted() {
+    var u = prog.u, t = pl.tiles[sel], f = t.from_holes[0], b = t.from_holes[1];
+    var F = { x: found.front.x / u, y: found.front.y / u }, B = { x: found.back.x / u, y: found.back.y / u };
+    var want = Math.hypot(b.x - f.x, b.y - f.y) * u, got = Math.hypot(B.x - F.x, B.y - F.y) * u;
+    if (Math.abs(want - got) > 1.5) return { error: 'The holes found are ' + len(got) + ' apart, not ' + len(want) + '. Probe them again.' };
+    var T = TL.located(f, b, F, B);
+    if (Math.abs(T.turn) > 3) return { error: 'The board is turned ' + T.turn.toFixed(1) + '°. Straighten it and probe again.' };
+    var nominal = TL.apply(TL.slide(pl, sel), f);
+    return { T: T, turn: T.turn, dx: found.front.x - nominal.x * u, dy: found.front.y - nominal.y * u };
+  }
+
+  function loadNext() {
+    if (busy) return;
+    var T = sel === 0 || cfg.session.opts.mode === 'pins' ? TL.slide(pl, sel) : (fitted() || {}).T;
+    if (!T) return;
+    busy = true; nextView();
+    load(sel, T).then(function () {
+      cfg.session.next = Math.max(cfg.session.next, sel + 1);
+      save(); closeDialog();
+    }).catch(function (e) { busy = false; say(e.message, true); nextView(); });
+  }
+
+  // ------------------------------------------------------------------- start
+
+  function readSource(src) {
+    var read = TL.readProgram(src.content);
+    if (read.error) { note('This program can\'t be split', read.error); return false; }
+    source = src; prog = read; dias = bits();
+    return true;
+  }
+
+  /** The original program of the tiling in progress, when it can still be read. */
+  function sessionSource() {
+    var s = cfg.session, kept = window.__ncTiling && window.__ncTiling.source;
+    if (kept && hash(kept.content) === s.hash) return Promise.resolve(kept);
+    if (!s.file) return Promise.reject(new Error('gone'));
+    return getJson('/api/gcode-files/file?path=' + encodeURIComponent(s.file)).then(function (f) {
+      if (typeof f.content !== 'string' || hash(f.content) !== s.hash) throw new Error('gone');
+      return { name: s.name, file: s.file, content: f.content };
+    }).catch(function () { throw new Error('gone'); });
+  }
+
+  function resume(src) {
+    if (!readSource(src)) return;
+    window.__ncTiling = { source: src };
+    pl = TL.plan(prog, cfg.session.opts);
+    if (pl.error || pl.n !== cfg.session.n) { cfg.session = null; save(); setup(); return; }
+    sel = Math.min(cfg.session.next, pl.n - 1);
+    nextView();
+  }
+
+  Promise.all([getJson('/api/server-state'), getJson('/api/settings'), getJson('/api/tools').catch(function () { return []; })]).then(function (all) {
+    var settings = all[1];
+    toolList = Array.isArray(all[2]) ? all[2] : [];
+    onState(all[0]);
+    imperial = settings.unitsPreference === 'imperial'; U = imperial ? 25.4 : 1; unit = imperial ? 'in' : 'mm';
+    if (typeof settings.safeZHeight === 'number') safeZ = settings.safeZHeight;
+    var b = settings.probe && settings.probe['3d-probe'] && settings.probe['3d-probe'].ballPointDiameter;
+    if (b > 0) ball = b;
+    var job = all[0].jobLoaded;
+    if (!job || !job.filename) throw new Error('none');
+    return fetch(BASE + '/api/gcode-files/current/download').then(function (r) { if (!r.ok) throw new Error('none'); return r.text(); }).then(function (text) {
+      if (!alive()) return;
+      var name = String(job.filename).split(/[\\/]/).pop();
+      var tile = text.match(/^\(Tiling: tile (\d+) of (\d+)/);
+      if (tile) {
+        if (!cfg.session) { note('Load the original program', 'This is one tile of a tiling. Open the original program to start again.'); return; }
+        cfg.session.next = Math.max(cfg.session.next, +tile[1]);
+        return sessionSource().then(resume, function () {
+          note('Load ' + cfg.session.name + ' again', 'Tiling needs the original program to make tile ' + (cfg.session.next + 1) + '. Open it, then start Tiling again: it continues where you left off.');
+        });
+      }
+      var src = { name: name, file: job.sourceFile || job.filename, content: text };
+      if (cfg.session && cfg.session.hash === hash(text) && cfg.session.next > 0 && cfg.session.next < cfg.session.n) { resume(src); return; }
+      if (!readSource(src)) return;
+      setup();
+    });
+  }).catch(function (e) {
+    if (!alive()) return;
+    if (e.message === 'none') note('No program loaded', 'Open the program you want to cut in tiles, then start Tiling again.');
+    else { console.error('[Tiling]', e); note('Tiling could not start', 'ncSender did not answer. Close this and try again.'); }
+  });
+})();
+</script>

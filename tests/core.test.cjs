@@ -1,0 +1,194 @@
+// node --test tests/core.test.cjs
+const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), path = require('path');
+const html = fs.readFileSync(path.join(__dirname, '..', 'config.html'), 'utf8');
+const core = html.slice(html.indexOf('// ==== core start'), html.indexOf('// ==== core end'));
+const TL = new Function(core + '\nreturn TL;')();
+
+const OPTS = { axis: 'x', longest: 900, overlap: 25, margin: 30, hole: 10, toolDia: 6.35, lastDia: 6.35, mode: 'probe', thickness: 18 };
+
+// A 2000 x 300 rectangle, cut in two passes, with an arc corner and a pocket line.
+const long = `(Long sign)
+G21 G90 G17
+T1 M6
+S18000 M3
+G0 Z5
+G0 X0 Y0
+G1 Z-3 F300
+G1 X2000 Y0 F1500
+G1 X2000 Y280
+G3 X1980 Y300 I-20 J0
+G1 X0 Y300
+G1 X0 Y0
+G1 Z-6 F300
+G1 X2000 Y0 F1500
+G1 X2000 Y280
+G3 X1980 Y300 I-20 J0
+G1 X0 Y300
+G1 X0 Y0
+G0 Z5
+G0 X100 Y150
+G1 Z-2 F300
+G1 X1900 Y150 F1500
+G0 Z5
+M5
+M30`;
+
+function dist(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy;
+  const t = l ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l)) : 0;
+  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+function dense(strokes, every) {
+  const out = [];
+  strokes.forEach(s => { for (let i = 1; i < s.length; i++) {
+    const a = s[i - 1], b = s[i], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / every));
+    for (let j = 0; j <= n; j++) out.push({ x: a.x + (b.x - a.x) * j / n, y: a.y + (b.y - a.y) * j / n });
+  } });
+  return out;
+}
+function covered(p, strokes) { return strokes.some(s => s.some((q, i) => i > 0 && dist(p, s[i - 1], q) < 0.02)); }
+
+/** Every rapid that travels sideways is above the top of the material. */
+function rapidsAbove(code) {
+  let x = null, y = null, z = null, g = 0;
+  code.split('\n').forEach(line => {
+    const c = line.replace(/\([^)]*\)/g, '').toUpperCase();
+    const m = {}; (c.match(/[A-Z][+-]?[\d.]+/g) || []).forEach(w => { m[w[0]] = parseFloat(w.slice(1)); });
+    if (m.G === 0 || m.G === 1 || m.G === 2 || m.G === 3) g = m.G;
+    const nx = m.X ?? x, ny = m.Y ?? y, nz = m.Z ?? z;
+    if (g === 0 && (nx !== x || ny !== y) && x !== null) assert.ok(z > 0 && nz > 0, 'rapid sideways at Z' + z + ': ' + line);
+    x = nx; y = ny; z = nz;
+  });
+}
+
+test('a long sign is split into tiles that cover every cut, inside the machine', () => {
+  const prog = TL.readProgram(long);
+  assert.ok(!prog.error, prog.error);
+  const pl = TL.plan(prog, OPTS);
+  assert.strictEqual(pl.n, 3);
+  assert.ok(pl.len <= 900 + 1e-9);
+  const pieces = [];
+  for (let k = 0; k < pl.n; k++) {
+    const T = TL.slide(pl, k), code = TL.tileProgram(prog, pl, k, T, 'long.nc');
+    rapidsAbove(code);
+    assert.match(code, /^\(Tiling: tile \d of 3/);
+    assert.match(code, /M30/);
+    const out = TL.readProgram(code);
+    assert.ok(!out.error, out.error);
+    // Inside the tile once slid back (the holes sit in the waste, outside the design).
+    out.strokes.forEach(s => s.forEach(p => {
+      if (p.y < -5 || p.y > 305) return;
+      assert.ok(p.x >= -1e-6 && p.x <= pl.len + 1e-6, 'tile ' + (k + 1) + ' cuts at X' + p.x);
+    }));
+    pieces.push(...out.strokes.map(s => s.map(p => ({ x: p.x + pl.tiles[k].shift, y: p.y }))));
+  }
+  dense(prog.strokes, 5).forEach(p => assert.ok(covered(p, pieces), 'not cut: ' + p.x.toFixed(2) + ',' + p.y.toFixed(2)));
+});
+
+test('a cut that leaves the tile lifts out, and comes back in with a plunge', () => {
+  const prog = TL.readProgram(long), pl = TL.plan(prog, OPTS);
+  const code = TL.tileProgram(prog, pl, 1, TL.slide(pl, 1), 'long.nc');
+  const lines = code.split('\n');
+  const i = lines.findIndex(l => /^G1 Z-3 F300$/.test(l));
+  assert.ok(i > 0, 'plunges at the edge');
+  assert.match(lines[i - 1], /^G0 X/);
+  assert.match(lines[i - 2], /^G0 Z5$/);
+  // Arcs that stay inside a tile stay arcs.
+  const last = TL.tileProgram(prog, pl, 2, TL.slide(pl, 2), 'long.nc');
+  assert.match(last, /^G3 .*I-20 J0/m);
+});
+
+test('each tile but the last drills two locator holes, in the waste margin, after its last cut', () => {
+  const prog = TL.readProgram(long), pl = TL.plan(prog, OPTS);
+  for (let k = 0; k < pl.n; k++) {
+    const code = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 'long.nc');
+    const n = (code.match(/^G0 Z[\d.]+\nG1 Z0 F300/gm) || []).length;
+    assert.strictEqual(n, k < pl.n - 1 ? 2 : 0, 'tile ' + (k + 1));
+    if (k < pl.n - 1) {
+      assert.ok(code.indexOf('(Locator holes)') < code.indexOf('M5'));
+      assert.match(code, /G2 .*Z-6 /);
+    }
+  }
+  // Where tile 2 finds them: at the start of its overlap, either side of the design.
+  const t = pl.tiles[1], at = t.from_holes.map(h => TL.apply(TL.slide(pl, 1), h));
+  assert.ok(Math.abs(at[0].x - 12.5) < 1e-6 && Math.abs(at[1].x - 12.5) < 1e-6);
+  assert.ok(at[0].y < -3.175 && at[1].y > 303.175);
+});
+
+test('dowel pins: tile 1 also drills the pin holes, through into the spoilboard', () => {
+  const prog = TL.readProgram(long), pl = TL.plan(prog, Object.assign({}, OPTS, { mode: 'pins' }));
+  const code = TL.tileProgram(prog, pl, 0, TL.slide(pl, 0), 'long.nc');
+  assert.strictEqual((code.match(/^G1 Z0 F300/gm) || []).length, 4);
+  assert.match(code, /G2 .*Z-21 /);
+});
+
+test('the holes found by the probe move and turn the tile to match', () => {
+  const f = { x: 670.8, y: -21.2 }, b = { x: 670.8, y: 321.2 }, th = 0.4 * Math.PI / 180;
+  const rot = p => ({ x: Math.cos(th) * p.x - Math.sin(th) * p.y + 3 - 658.3, y: Math.sin(th) * p.x + Math.cos(th) * p.y - 1.5 });
+  const T = TL.located(f, b, rot(f), rot(b));
+  const p = { x: 900, y: 150 }, w = TL.apply(T, p), e = rot(p);
+  assert.ok(Math.hypot(w.x - e.x, w.y - e.y) < 1e-9);
+  assert.ok(Math.abs(T.turn - 0.4) < 1e-9);
+});
+
+test('drilling points are drilled once, by the tile they belong to', () => {
+  const holes = ['G21 G90', 'G0 Z5', 'G81 X10 Y10 Z-5 R2 F200'];
+  for (let x = 100; x <= 1900; x += 100) holes.push('X' + x + ' Y10');
+  holes.push('G80', 'G0 Z5', 'M30');
+  const prog = TL.readProgram(holes.join('\n'));
+  assert.ok(!prog.error, prog.error);
+  const pl = TL.plan(prog, OPTS);
+  let n = 0;
+  for (let k = 0; k < pl.n; k++) {
+    const code = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 'd.nc');
+    n += (code.match(/G81 X/g) || []).length;
+  }
+  assert.strictEqual(n, 20);
+});
+
+test('a tool a tile does not use is not changed to', () => {
+  const prog = TL.readProgram(`G21 G90
+T1 M6
+M3 S18000
+G0 Z5
+G0 X0 Y0
+G1 Z-2 F300
+G1 X200 F1500
+G0 Z5
+T2 M6
+M3 S18000
+G0 X1800 Y0
+G1 Z-2 F300
+G1 X2000 F1500
+G0 Z5
+M5
+M30`);
+  const pl = TL.plan(prog, OPTS);
+  const first = TL.tileProgram(prog, pl, 0, TL.slide(pl, 0), 'x.nc');
+  assert.doesNotMatch(first, /T2 M6/);
+  assert.match(first, /M30/);
+  const last = TL.tileProgram(prog, pl, pl.n - 1, TL.slide(pl, pl.n - 1), 'x.nc');
+  assert.match(last, /T2 M6/);
+});
+
+test('an arc standing up (a lead-in in XZ) is cut as straight moves', () => {
+  const prog = TL.readProgram('G21 G90\nG0 Z5\nG0 X-5 Y0\nG1 Z0 F100\nG18 G2 X0 Z-5 I5 K0 F500\nG17 G1 X1500 F1000\nG0 Z5\nM30');
+  assert.ok(!prog.error, prog.error);
+  const pl = TL.plan(prog, OPTS), code = TL.tileProgram(prog, pl, 0, TL.slide(pl, 0), 'a.nc').split('(Locator holes)')[0];
+  assert.doesNotMatch(code, /^G2 /m);
+  // It dips below the start: a clockwise arc in XZ seen from +Y.
+  const zs = code.match(/Z-?[\d.]+/g).map(z => parseFloat(z.slice(1)));
+  assert.ok(Math.abs(Math.min(...zs) + 5) < 1e-6, 'lowest ' + Math.min(...zs));
+});
+
+test('programs that cannot be split safely are refused', () => {
+  assert.ok(TL.readProgram('G21 G91\nG1 X10 Z-1 F100').error);
+  assert.ok(TL.readProgram('G21 G90\nG41 D1\nG1 X10 Z-1 F100').error);
+  assert.ok(TL.readProgram('G21 G90\nG0 Z5\nG1 X10 Z1 F100').error, 'never below Z0');
+  assert.ok(TL.readProgram('G21 G90\n#1=5\nG1 X#1 Z-1').error);
+});
+
+test('a job that fits needs one tile', () => {
+  const prog = TL.readProgram('G21 G90\nG0 Z5\nG0 X0 Y0\nG1 Z-1 F100\nG1 X500 F1000\nG0 Z5\nM30');
+  assert.strictEqual(TL.plan(prog, OPTS).n, 1);
+});

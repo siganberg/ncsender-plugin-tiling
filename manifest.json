@@ -1,0 +1,29 @@
+{
+  "id": "com.ncsender.tiling",
+  "name": "Tiling",
+  "version": "0.1.0",
+  "minAppVersion": "2.0.88",
+  "author": "ncSender",
+  "description": "Cut a job bigger than your machine in tiles: slide the board between them, and locator holes line each tile up with the last",
+  "entry": "index.js",
+  "configUi": "config.html",
+  "icon": "logo.png",
+  "category": "gcode-generator",
+  "repository": "https://github.com/siganberg/ncsender-plugin-tiling",
+  "platforms": {
+    "v2": "2.0.88",
+    "pro-v2": "2.0.149"
+  },
+  "events": [],
+  "permissions": [
+    "gcode.modify"
+  ],
+  "toolMenu": [
+    {
+      "id": "open-config",
+      "label": "Tiling",
+      "icon": "logo.png",
+      "clientOnly": true
+    }
+  ]
+}
