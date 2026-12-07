@@ -2,6 +2,8 @@
 
 Tiling cuts a job that is bigger than your machine in pieces. The program is split into tiles that each fit the machine travel. Between tiles you slide the board along, and two locator holes line the next tile up with the last one.
 
+![Setting up the tiles](docs/screenshots/setup.png)
+
 ## Usage
 
 1. Load the program for the whole job, with X0 Y0 where it expects them and Z0 on top of the material.
@@ -11,6 +13,8 @@ Tiling cuts a job that is bigger than your machine in pieces. The program is spl
    - **Probe the holes**: each tile drills two holes in the waste at its end. After sliding the board, the 3D probe finds them, and the next tile is moved and turned to match how the board actually sits.
 4. Press **Make tiles**. Tile 1 is loaded. Run it.
 5. Open **Tiling** again. Slide the board by the distance shown, seat it on the pins or probe the two holes, then press **Load tile 2**. Repeat to the last tile.
+
+![The next tile: slide, find the holes, load](docs/screenshots/next-tile.png)
 
 **Overlap** is cut by both tiles on either side of a seam, so the two halves join cleanly. **Waste margin** is the strip of material kept beside the design for the locator holes. The material needs to be that much wider on both sides.
 
