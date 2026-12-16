@@ -21,7 +21,7 @@ Tiling cuts a job that is bigger than your machine in pieces. The program is spl
 
 ## Good to know
 
-- The locator holes are drilled by the last bit of each tile, right after its last cut. A hole wider than the bit is bored with a helix. For dowel pins and Bit in the hole that bit must be straight: a V-bit or chamfer bit is refused.
+- The locator holes are drilled by the last bit of each tile, right after its last cut. A hole wider than the bit is bored with a helix. For dowel pins and Bit in the hole every tile must end with the same straight bit: a V-bit or chamfer bit is refused.
 - Holes for the probe and for the bit are 6 mm deep. Holes for dowel pins go through the board and **Pin depth** (10 mm by default) into the spoilboard.
 - **Material thickness** starts at the program's deepest cut. For dowel pins, measure the board and set it: a pocket or engraving is not as deep as the board, and the pin holes would stop short of the spoilboard.
 - Bit in the hole needs a bit of 3 mm or more, and a spindle ncSender can see stopped: a position is not taken while the spindle runs. With a router switched by hand, switch it off yourself first.

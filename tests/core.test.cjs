@@ -136,6 +136,7 @@ test('dowel pins: the pin depth sets how far the holes go into the spoilboard', 
   assert.ok(!inch.error, inch.error);
   const ip = TL.plan(inch, Object.assign({}, OPTS, { mode: 'pins', thickness: 19.05, pinDepth: 9.525 }));
   assert.ok(Math.abs(ip.depth + 1.125) < 1e-9, 'depth ' + ip.depth);
+  assert.match(TL.tileProgram(inch, ip, 0, TL.slide(ip, 0), 'inch.nc'), /^G2 .*Z-1\.125 /m);
 });
 
 test('bit in the hole: the holes are plunged by the bit, its own size, to the probe depth', () => {
@@ -177,6 +178,39 @@ test('bit in the hole: where the bit dropped in moves and turns the tile to matc
   // Its own holes, for tile 3, are plunged where they are on the real board.
   const code = TL.tileProgram(prog, pl, k, T, 'long.nc'), at = real(t.holes[0]);
   assert.ok(code.includes('G0 X' + TL.num(at.x) + ' Y' + TL.num(at.y)), 'hole at ' + TL.num(at.x) + ',' + TL.num(at.y));
+});
+
+test('the plan knows which bit drills each tile\'s holes: the bit of its last cut', () => {
+  const two = (t2) => TL.readProgram(`G21 G90
+T1 M6
+M3 S18000
+G0 Z5
+G0 X0 Y0
+G1 Z-2 F300
+G1 X2000 F1500
+G1 Y300
+G1 X0
+G1 Y0
+G0 Z5
+T2 M6
+M3 S18000
+G0 X${t2} Y150
+G1 Z-1 F300
+G1 X${t2 + 50} F1500
+G0 Z5
+M5
+M30`);
+  [[1900, [1, 1]], [100, [2, 1]], [1000, [1, 2]]].forEach(([x, want]) => {
+    const prog = two(x), pl = TL.plan(prog, OPTS);
+    assert.strictEqual(pl.n, 3);
+    for (let k = 0; k < pl.n - 1; k++) {
+      assert.strictEqual(pl.tiles[k].bit, want[k], 'T2 at X' + x + ', tile ' + (k + 1));
+      // The tool in the spindle when the holes are drilled.
+      const code = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 't.nc'), before = code.split('(Locator holes)')[0];
+      const t = (before.match(/^T(\d+) M6$/gm) || ['T1']).pop().match(/\d+/)[0];
+      assert.strictEqual(+t, want[k], 'drilled with T' + t);
+    }
+  });
 });
 
 test('the holes found by the probe move and turn the tile to match', () => {
