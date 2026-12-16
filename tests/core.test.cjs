@@ -122,6 +122,63 @@ test('dowel pins: tile 1 also drills the pin holes, through into the spoilboard'
   assert.match(code, /G2 .*Z-21 /);
 });
 
+test('dowel pins: the pin depth sets how far the holes go into the spoilboard', () => {
+  const prog = TL.readProgram(long);
+  const pl = TL.plan(prog, Object.assign({}, OPTS, { mode: 'pins', pinDepth: 10 }));
+  assert.ok(Math.abs(pl.depth + 28) < 1e-9);
+  for (let k = 0; k < pl.n - 1; k++) {
+    const code = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 'long.nc');
+    const zs = code.split('(Locator holes)')[1].match(/Z-?[\d.]+/g).map(z => parseFloat(z.slice(1)));
+    assert.strictEqual(Math.min(...zs), -28, 'tile ' + (k + 1));
+  }
+  // In an inch program: 3/4 in board, 3/8 in into the spoilboard.
+  const inch = TL.readProgram(long.replace('G21', 'G20').replace(/X2000/g, 'X80').replace(/X1980/g, 'X79.2').replace(/X1900/g, 'X76').replace(/Y300/g, 'Y12').replace(/Y280/g, 'Y11.2').replace(/X100 Y150/, 'X4 Y6').replace(/Y150/g, 'Y6').replace(/I-20/g, 'I-0.8').replace(/F300/g, 'F12').replace(/F1500/g, 'F60').replace(/Z-3 /g, 'Z-0.1 ').replace(/Z-6 /g, 'Z-0.2 ').replace(/Z-2 /g, 'Z-0.05 ').replace(/Z5/g, 'Z0.2'));
+  assert.ok(!inch.error, inch.error);
+  const ip = TL.plan(inch, Object.assign({}, OPTS, { mode: 'pins', thickness: 19.05, pinDepth: 9.525 }));
+  assert.ok(Math.abs(ip.depth + 1.125) < 1e-9, 'depth ' + ip.depth);
+});
+
+test('bit in the hole: the holes are plunged by the bit, its own size, to the probe depth', () => {
+  const prog = TL.readProgram(long);
+  const pl = TL.plan(prog, Object.assign({}, OPTS, { mode: 'bit', hole: 20 }));
+  assert.ok(!pl.error, pl.error);
+  assert.ok(Math.abs(pl.hole - 6.35) < 1e-9, 'the hole size is the bit, whatever Hole size says');
+  assert.ok(Math.abs(pl.depth + 6) < 1e-9);
+  for (let k = 0; k < pl.n; k++) {
+    const code = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 'long.nc'), holes = code.split('(Locator holes)')[1] || '';
+    rapidsAbove(code);
+    assert.strictEqual((holes.match(/^G1 Z-6 F300$/gm) || []).length, k < pl.n - 1 ? 2 : 0, 'tile ' + (k + 1));
+    assert.doesNotMatch(holes, /^G[23] /m, 'a plunge, not a helix');
+    assert.ok(code.split('\n').every(l => l.length <= 79 && /^[\x20-\x7e]*$/.test(l) && !/[!?~]/.test(l)));
+  }
+  // Thin material: no deeper than the board. No pin holes on tile 1.
+  const thin = TL.plan(prog, Object.assign({}, OPTS, { mode: 'bit', thickness: 4 }));
+  assert.ok(Math.abs(thin.depth + 4) < 1e-9);
+  assert.strictEqual(thin.tiles[0].holes.length, 2);
+  // The margin is checked against the bit's size; a bit too thin to find by hand is refused.
+  assert.ok(!TL.plan(prog, Object.assign({}, OPTS, { mode: 'bit', hole: 40, margin: 13 })).error);
+  assert.ok(TL.plan(prog, Object.assign({}, OPTS, { mode: 'bit', margin: 12 })).error);
+  assert.match(TL.plan(prog, Object.assign({}, OPTS, { mode: 'bit', lastDia: 2 })).error, /too thin/);
+});
+
+test('bit in the hole: where the bit dropped in moves and turns the tile to match', () => {
+  const prog = TL.readProgram(long), pl = TL.plan(prog, Object.assign({}, OPTS, { mode: 'bit' }));
+  const k = 1, t = pl.tiles[k], nominal = TL.slide(pl, k), th = -0.8 * Math.PI / 180;
+  // The board slid 1.2 mm short and 0.4 mm toward the back, and turned a little.
+  const real = p => { const q = TL.apply(nominal, p); return { x: Math.cos(th) * q.x - Math.sin(th) * q.y + 1.2, y: Math.sin(th) * q.x + Math.cos(th) * q.y + 0.4 }; };
+  const F = real(t.from_holes[0]), B = real(t.from_holes[1]);
+  const T = TL.located(t.from_holes[0], t.from_holes[1], F, B);
+  assert.ok(Math.abs(T.turn + 0.8) < 1e-9);
+  // Every point of tile 2 lands where it is on the real board.
+  [{ x: 900, y: 150 }, { x: 1300, y: 0 }, { x: 1500, y: 300 }].forEach(p => {
+    const w = TL.apply(T, p), e = real(p);
+    assert.ok(Math.hypot(w.x - e.x, w.y - e.y) < 1e-9);
+  });
+  // Its own holes, for tile 3, are plunged where they are on the real board.
+  const code = TL.tileProgram(prog, pl, k, T, 'long.nc'), at = real(t.holes[0]);
+  assert.ok(code.includes('G0 X' + TL.num(at.x) + ' Y' + TL.num(at.y)), 'hole at ' + TL.num(at.x) + ',' + TL.num(at.y));
+});
+
 test('the holes found by the probe move and turn the tile to match', () => {
   const f = { x: 670.8, y: -21.2 }, b = { x: 670.8, y: 321.2 }, th = 0.4 * Math.PI / 180;
   const rot = p => ({ x: Math.cos(th) * p.x - Math.sin(th) * p.y + 3 - 658.3, y: Math.sin(th) * p.x + Math.cos(th) * p.y - 1.5 });

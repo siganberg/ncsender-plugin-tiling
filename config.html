@@ -323,7 +323,8 @@
     /**
      * Where the tiles go. o (millimetres): axis 'x' | 'y', longest, overlap,
      * margin, hole, toolDia (the widest bit), lastDia (the bit that drills the
-     * holes), mode 'pins' | 'probe', thickness. All results in program units.
+     * holes), mode 'pins' | 'probe' | 'bit', thickness, pinDepth (pins: how far
+     * into the spoilboard). All results in program units.
      */
     function plan(prog, o) {
       var u = prog.u, a = o.axis === 'y' ? 'y' : 'x', b = a === 'x' ? 'y' : 'x';
@@ -333,9 +334,12 @@
       if (longest <= ov * 2) return { error: 'The tiles must be longer than twice the overlap.' };
       var n = span <= longest ? 1 : Math.ceil((span - ov) / (longest - ov));
       var len = n === 1 ? span : (span - ov) / n + ov, step = len - ov;
-      var m = o.margin / u, hole = o.hole / u;
-      if (o.hole < o.lastDia - 1e-6) return { error: 'The holes must be at least as wide as the bit that drills them (' + o.lastDia + ' mm).' };
-      if (o.margin < o.hole + 6) return { error: 'The waste margin must be at least the hole size plus 6 mm.' };
+      // Bit in the hole: the holes are plunged by the bit, its own size, so it drops back into them.
+      var holeMm = o.mode === 'bit' ? o.lastDia : o.hole;
+      var m = o.margin / u, hole = holeMm / u;
+      if (o.mode === 'bit' && o.lastDia < 3 - 1e-6) return { error: 'The bit that drills the holes (' + o.lastDia + ' mm) is too thin to find them by hand. Use a bit of 3 mm or more, or another locator.' };
+      if (holeMm < o.lastDia - 1e-6) return { error: 'The holes must be at least as wide as the bit that drills them (' + o.lastDia + ' mm).' };
+      if (o.margin < holeMm + 6) return { error: 'The waste margin must be at least the hole size plus 6 mm.' };
       var front = olo - r - m / 2, back = ohi + r + m / 2;
       var tiles = [];
       for (var k = 0; k < n; k++) {
@@ -357,7 +361,8 @@
         // The holes this tile is located from, as drilled (program coordinates).
         t.from_holes = t.k > 0 ? [mk(holeAt(t.k - 1), front), mk(holeAt(t.k - 1), back)] : [];
       });
-      var depth = o.mode === 'pins' ? -(o.thickness + 3) / u : -Math.min(6, o.thickness) / u;
+      // Tilings started before Pin depth existed kept 3 mm.
+      var depth = o.mode === 'pins' ? -(o.thickness + (o.pinDepth > 0 ? o.pinDepth : 3)) / u : -Math.min(6, o.thickness) / u;
       return {
         axis: a, other: b, n: n, len: len, step: step, overlap: ov, lo: lo, hi: hi, front: front, back: back,
         hole: hole, depth: depth, tiles: tiles, bitDia: o.lastDia / u, reach: (len + 2 * r) * u, across: (back - front + hole) * u
@@ -563,13 +568,13 @@
   // ---------------------------------------------------------------- settings
 
   var cfg = {
-    axis: 'x', overlap: 25, longest: null, mode: 'probe', hole: 10, margin: 30, thickness: null, session: null
+    axis: 'x', overlap: 25, longest: null, mode: 'probe', hole: 10, margin: 30, thickness: null, pinDepth: null, session: null
   };
   (function () {
     var s = savedConfig || {};
     if (s.axis === 'y') cfg.axis = 'y';
-    if (s.mode === 'pins') cfg.mode = 'pins';
-    ['overlap', 'longest', 'hole', 'margin', 'thickness'].forEach(function (k) { if (typeof s[k] === 'number' && s[k] > 0) cfg[k] = s[k]; });
+    if (s.mode === 'pins' || s.mode === 'bit') cfg.mode = s.mode;
+    ['overlap', 'longest', 'hole', 'margin', 'thickness', 'pinDepth'].forEach(function (k) { if (typeof s[k] === 'number' && s[k] > 0) cfg[k] = s[k]; });
     if (s.session && typeof s.session === 'object') cfg.session = s.session;
   })();
   function save() {
@@ -585,25 +590,37 @@
   function len(mm) { return show(mm) + ' ' + unit; }
   function triple(s) { var a = String(s || '').split(',').map(Number); return { x: a[0] || 0, y: a[1] || 0, z: a[2] || 0 }; }
   function spindle() { return triple(ms.WPos); }
+  function spinning() { return !!ms.spindleActive || ms.spindleRpmTarget > 0 || ms.spindleRpmActual > 0; }
   function ready() { return !!ms.connected && ms.status === 'Idle' && !/running|tool|prob|homing|alarm|hold/i.test(sender); }
   function hash(text) { var h = 5381; for (var i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + ':' + text.length; }
 
+  function toolOf(t) {
+    return toolList.filter(function (x) { return x.toolId === t; })[0] || toolList.filter(function (x) { return x.toolId == null && x.toolNumber === t; })[0] || null;
+  }
   function diaOf(t) {
-    var hit = toolList.filter(function (x) { return x.toolId === t; })[0] || toolList.filter(function (x) { return x.toolId == null && x.toolNumber === t; })[0];
+    var hit = toolOf(t);
     return hit && hit.diameter > 0 ? hit.diameter : null;
   }
   function bits() {
     var known = prog.tools.map(diaOf), guessed = known.some(function (d) { return !d; });
     var all = known.map(function (d) { return d || 6.35; });
-    return { widest: Math.max.apply(null, all.concat([0])), last: all[all.length - 1] || 6.35, guessed: guessed };
+    // The bit that drills the locator holes, and whether it is pointed (it can't drill a straight hole).
+    var lastT = prog.tools[prog.tools.length - 1], lastTool = toolOf(lastT);
+    return {
+      widest: Math.max.apply(null, all.concat([0])), last: all[all.length - 1] || 6.35, guessed: guessed,
+      lastT: lastT || 0, pointed: !!lastTool && /^(v-bit|chamfer)$/i.test(String(lastTool.type || ''))
+    };
   }
   function travel(axis) { var t = axis === 'y' ? ms.maxTravelY : ms.maxTravelX; return t > 0 ? t : null; }
   function longestMax() { var t = travel(cfg.axis); return t ? Math.max(100, Math.floor(t - dias.widest - 10)) : null; }
   function longest() { var m = longestMax(); return cfg.longest ? (m ? Math.min(cfg.longest, m) : cfg.longest) : (m || 600); }
   function thickness() { return cfg.thickness || Math.max(1, -prog.minZ * prog.u); }
+  function pinDepth() { return cfg.pinDepth || (imperial ? 9.525 : 10); }
   function opts() {
-    return { axis: cfg.axis, longest: longest(), overlap: cfg.overlap, margin: cfg.margin, hole: cfg.hole, toolDia: dias.widest, lastDia: dias.last, mode: cfg.mode, thickness: thickness() };
+    return { axis: cfg.axis, longest: longest(), overlap: cfg.overlap, margin: cfg.margin, hole: cfg.hole, toolDia: dias.widest, lastDia: dias.last, mode: cfg.mode, thickness: thickness(), pinDepth: pinDepth() };
   }
+  /** The bit that drills the locator holes, as the user knows it: "the 6.35 mm bit (T2)". */
+  function lastBit() { return 'the ' + show(dias.last, imperial ? 4 : 2) + ' ' + unit + ' bit' + (dias.lastT ? ' (T' + dias.lastT + ')' : ''); }
 
   // ----------------------------------------------------------------- machine
 
@@ -790,8 +807,8 @@
       '<button type="button" tabindex="-1" data-up="' + id + '" aria-label="More ' + aria + '">+</button></div></div>';
   }
   // Steps in the user's own units.
-  var STEP = { overlap: [5, 6.35], longest: [10, 12.7], hole: [1, 1.5875], margin: [5, 6.35], thickness: [0.5, 0.79375] };
-  var LIMIT = { overlap: [5, 200], longest: [100, 5000], hole: [3, 40], margin: [10, 200], thickness: [1, 200] };
+  var STEP = { overlap: [5, 6.35], longest: [10, 12.7], hole: [1, 1.5875], margin: [5, 6.35], thickness: [0.5, 0.79375], pinDepth: [1, 1.5875] };
+  var LIMIT = { overlap: [5, 200], longest: [100, 5000], hole: [3, 40], margin: [10, 200], thickness: [1, 200], pinDepth: [1, 40] };
 
   function setup() {
     var o = opts(), p = TL.plan(prog, o), fits = !p.error && p.n === 1;
@@ -803,6 +820,8 @@
     if (p.error) { why = p.error; stop = true; }
     else if (fits) { why = 'The program already fits the machine along ' + cfg.axis.toUpperCase() + '. Nothing to split.'; stop = true; }
     else if (t2 && p.across > t2) { why = 'The locator holes are ' + len(p.across) + ' apart across the board, more than the machine\'s ' + (cfg.axis === 'x' ? 'Y' : 'X') + ' travel (' + len(t2) + '). Use a smaller waste margin.'; stop = true; }
+    else if (cfg.mode !== 'probe' && dias.pointed) { why = 'The locator holes are drilled by the last bit, ' + lastBit() + ', a V-bit or chamfer bit: it can\'t drill a straight hole. Use Probe the holes, or end the program with a straight bit.'; stop = true; }
+    else if (cfg.mode === 'pins' && !cfg.thickness) why = 'Material thickness is the program\'s deepest cut (' + len(thickness()) + '), not the board. Measure the board and set it, or the pin holes may stop short of the spoilboard.';
     else if (dias.guessed) why = 'A bit\'s size is not in the tool library, so 6.35 mm was assumed for it.';
     else if (!t) why = 'The machine travel is not known, so the tiles are ' + len(longest()) + ' long. Set the longest tile to suit the machine.';
     var mat = !p.error ? (cfg.axis === 'x' ? [size, (p.back - p.front) * u + cfg.margin] : [(p.back - p.front) * u + cfg.margin, size2]) : null;
@@ -822,13 +841,18 @@
       stepper('longest', 'Longest tile', longest(), 'tile length') +
       '<div class="tl-rule"></div>' +
       '<div><div class="tl-label">Locators</div><div class="tl-seg" role="group" aria-label="Locators">' +
-        '<button type="button" data-mode="pins" aria-pressed="' + (cfg.mode === 'pins') + '">Dowel pins</button><button type="button" data-mode="probe" aria-pressed="' + (cfg.mode === 'probe') + '">Probe the holes</button></div>' +
+        '<button type="button" data-mode="pins" aria-pressed="' + (cfg.mode === 'pins') + '">Dowel pins</button><button type="button" data-mode="probe" aria-pressed="' + (cfg.mode === 'probe') + '">Probe the holes</button>' +
+        '<button type="button" data-mode="bit" aria-pressed="' + (cfg.mode === 'bit') + '">Bit in the hole</button></div>' +
         '<p class="tl-hint">' + (cfg.mode === 'pins'
           ? 'Tile 1 drills two pin holes through the board into the spoilboard. Each tile drills two more at its end. Slide the board until those sit on dowel pins in the pin holes.'
+          : cfg.mode === 'bit'
+          ? 'Each tile plunges two holes in the waste at its end with ' + lastBit() + ', the holes its own size. After you slide the board, stop the spindle and jog that bit down into each hole: the next tile is moved and turned to match. No probe needed.'
           : 'Each tile drills two holes in the waste at its end. After you slide the board, the 3D probe finds them and the next tile is moved and turned to match.') + '</p></div>' +
-      stepper('hole', 'Hole size', cfg.hole, 'hole size') +
+      (cfg.mode === 'bit' ? '' : stepper('hole', 'Hole size', cfg.hole, 'hole size')) +
       stepper('margin', 'Waste margin', cfg.margin, 'margin') +
       stepper('thickness', 'Material thickness', thickness(), 'thickness') +
+      (cfg.mode === 'pins' ? stepper('pinDepth', 'Pin depth', pinDepth(), 'pin depth') +
+        '<p class="tl-hint" style="margin-top:0 !important">The pin holes go ' + len(thickness() + pinDepth()) + ' deep, drilled by ' + lastBit() + '. Its flutes must reach that deep.</p>' : '') +
       '</div></div>' +
       '<div class="tl-foot"><p' + (stop ? ' class="tl-bad"' : '') + ' id="tl-msg">' + esc(message || why) + '</p><button type="button" id="tl-cancel">Cancel</button>' +
       '<button type="button" class="tl-primary" id="tl-make"' + (stop || busy ? ' disabled' : '') + '>Make ' + (p.error ? '' : p.n + ' ') + 'tiles</button></div>';
@@ -837,7 +861,7 @@
     panZoom();
     root.querySelectorAll('[data-axis]').forEach(function (b) { b.onclick = function () { cfg.axis = b.dataset.axis; cfg.longest = null; view = null; message = ''; save(); setup(); }; });
     root.querySelectorAll('[data-mode]').forEach(function (b) { b.onclick = function () { cfg.mode = b.dataset.mode; message = ''; save(); setup(); }; });
-    var current = function (id) { return id === 'longest' ? longest() : id === 'thickness' ? thickness() : cfg[id]; };
+    var current = function (id) { return id === 'longest' ? longest() : id === 'thickness' ? thickness() : id === 'pinDepth' ? pinDepth() : cfg[id]; };
     var put = function (id, mm) {
       var lim = LIMIT[id];
       if (id === 'longest' && longestMax()) lim = [lim[0], longestMax()];
@@ -935,17 +959,21 @@
       if (pl.tiles[0] && s.opts.mode === 'pins') {
         cards += card(2, false, 'Seat the holes on the dowel pins', '<p>Put dowel pins in the two pin holes tile 1 drilled in the spoilboard, then lower the board so the holes from tile ' + sel + ' drop onto them. Clamp it down.</p>');
       } else {
+        var bitMode = s.opts.mode === 'bit';
         var holeBox = function (key, label, at) {
           var got = found[key];
           return '<div class="tl-hole"><b>' + label + '</b><small>' + (got ? 'Found at X ' + show(got.x, 2) + ' · Y ' + show(got.y, 2) : doing === key ? 'Probing…' : 'Expected near X ' + show(at.x, 1) + ' · Y ' + show(at.y, 1)) + '</small>' +
-            '<div><button type="button" data-go="' + key + '"' + (busy ? ' disabled' : '') + '>Go to hole</button><button type="button" data-probe="' + key + '"' + (busy ? ' disabled' : '') + '>Probe here</button></div></div>';
+            '<div><button type="button" data-go="' + key + '"' + (busy ? ' disabled' : '') + '>Go to hole</button>' +
+            (bitMode ? '<button type="button" data-mark="' + key + '"' + (busy ? ' disabled' : '') + '>Bit is in</button>' : '<button type="button" data-probe="' + key + '"' + (busy ? ' disabled' : '') + '>Probe here</button>') + '</div></div>';
         };
         var backAt = found.front ? { x: found.front.x + exp[1].x - exp[0].x, y: found.front.y + exp[1].y - exp[0].y } : exp[1];
-        var body = '<p>Put the 3D probe in, with its length measured. Go to each hole and jog until the probe is over it, then press Probe here. The probe goes down until it is 3 mm into the hole, and stops if it touches the board.</p>' +
+        var body = (bitMode
+          ? '<p>Stop the spindle, with the ' + show(s.opts.lastDia, imperial ? 4 : 2) + ' ' + unit + ' bit that drilled the holes still in it. Go to each hole and jog the bit down in small steps: it drops in only when it is right over the hole. If it touches the board, lift it, move a little and try again. When it is in, press Bit is in: the bit is lifted out.</p>'
+          : '<p>Put the 3D probe in, with its length measured. Go to each hole and jog until the probe is over it, then press Probe here. The probe goes down until it is 3 mm into the hole, and stops if it touches the board.</p>') +
           '<div class="tl-holes">' + holeBox('front', a === 'x' ? 'Front hole' : 'Left hole', exp[0]) + holeBox('back', a === 'x' ? 'Back hole' : 'Right hole', backAt) + '</div>' +
           (fit ? '<p>' + (fit.error ? '<span style="color:var(--tl-warn)">' + esc(fit.error) + '</span>' : 'The board is off by X ' + show(fit.dx, 2) + ' · Y ' + show(fit.dy, 2) + ' ' + unit + ' and turned ' + fit.turn.toFixed(2) + '°. Tile ' + (sel + 1) + ' is moved and turned to match.') + '</p>' : '') +
           '<div class="tl-jog"><div class="tl-dro" id="tl-dro"></div><nc-step-control></nc-step-control><nc-jog-control></nc-jog-control></div>';
-        cards += card(2, !both || (fit && fit.error), 'Find the locator holes', body);
+        cards += card(2, !both || (fit && fit.error), bitMode ? 'Put the bit in the locator holes' : 'Find the locator holes', body);
       }
     }
     var canLoad = sel === 0 || s.opts.mode === 'pins' || (both && fit && !fit.error);
@@ -964,6 +992,7 @@
     root.querySelectorAll('[data-tile]').forEach(function (b) { b.onclick = function () { sel = +b.dataset.tile; found = { front: null, back: null }; message = ''; bad = false; nextView(); }; });
     root.querySelectorAll('[data-go]').forEach(function (b) { b.onclick = function () { goHole(b.dataset.go, b.dataset.go === 'front' ? exp[0] : backAt); }; });
     root.querySelectorAll('[data-probe]').forEach(function (b) { b.onclick = function () { probeHole(b.dataset.probe); }; });
+    root.querySelectorAll('[data-mark]').forEach(function (b) { b.onclick = function () { markHole(b.dataset.mark); }; });
     $('load').onclick = loadNext;
     dro();
   }
@@ -1010,14 +1039,27 @@
     }).then(function () { busy = false; doing = ''; nextView(); }, function (e) { busy = false; doing = ''; say(e.message, true); nextView(); });
   }
 
+  /** Bit in the hole: the bit, down in the hole with the spindle stopped, is at its centre. No probing. */
+  function markHole(key) {
+    if (!ms.connected) { say('The machine is not connected.', true); return; }
+    if (spinning()) { say('The spindle is running. Stop it before you put the bit in a hole.', true); return; }
+    if (!ready()) { say('The machine is busy. Wait for it to stop.', true); return; }
+    var p = spindle();
+    if (!(p.z < 0)) { say('Jog the bit down into the hole first: it is above the top of the board.', true); return; }
+    found[key] = { x: p.x, y: p.y };
+    busy = true; say(''); nextView();
+    lift().then(function () { busy = false; nextView(); }, function (e) { busy = false; say(e.message, true); nextView(); });
+  }
+
   /** The move that matches the holes found, with how far off and turned the board is. */
   function fitted() {
     var u = prog.u, t = pl.tiles[sel], f = t.from_holes[0], b = t.from_holes[1];
     var F = { x: found.front.x / u, y: found.front.y / u }, B = { x: found.back.x / u, y: found.back.y / u };
     var want = Math.hypot(b.x - f.x, b.y - f.y) * u, got = Math.hypot(B.x - F.x, B.y - F.y) * u;
-    if (Math.abs(want - got) > 1.5) return { error: 'The holes found are ' + len(got) + ' apart, not ' + len(want) + '. Probe them again.' };
+    var again = cfg.session.opts.mode === 'bit' ? 'find them' : 'probe';
+    if (Math.abs(want - got) > 1.5) return { error: 'The holes found are ' + len(got) + ' apart, not ' + len(want) + '. ' + (again === 'probe' ? 'Probe them' : 'Find them') + ' again.' };
     var T = TL.located(f, b, F, B);
-    if (Math.abs(T.turn) > 3) return { error: 'The board is turned ' + T.turn.toFixed(1) + '°. Straighten it and probe again.' };
+    if (Math.abs(T.turn) > 3) return { error: 'The board is turned ' + T.turn.toFixed(1) + '°. Straighten it and ' + again + ' again.' };
     var nominal = TL.apply(TL.slide(pl, sel), f);
     return { T: T, turn: T.turn, dx: found.front.x - nominal.x * u, dy: found.front.y - nominal.y * u };
   }
