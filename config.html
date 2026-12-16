@@ -155,6 +155,8 @@
       var st = { motion: 0, abs: true, plane: 17, f: null, tool: 0, ret: 98, cz: null, cr: null, cq: null, cp: null };
       var pos = { x: null, y: null, z: null }, units = 0, wcs = {};
       var minZ = Infinity, maxZ = -Infinity, rapidLow = Infinity, plungeF = null, cutF = null;
+      // Feed moves across the material: below Z0 (length, fastest feed) and well above it (to check the zero).
+      var below = 0, belowF = 0, above = [];
       var bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity, tools = [], strokes = [], pen = null;
       var widen = function (p) { bx0 = Math.min(bx0, p.x); bx1 = Math.max(bx1, p.x); by0 = Math.min(by0, p.y); by1 = Math.max(by1, p.y); };
 
@@ -264,10 +266,22 @@
           step.hi = { x: Math.max.apply(null, near.map(function (p) { return p.x; })), y: Math.max.apply(null, near.map(function (p) { return p.y; })) };
           pen = to;
         } else pen = null;
+        if (step.t !== 'cycle' && step.g !== 0 && from.x !== null && from.y !== null && from.z !== null && to.z !== null) {
+          var run = step.t === 'arc' ? Math.abs(step.arc.r * step.arc.sw) : Math.hypot(to.x - from.x, to.y - from.y);
+          if (run > EPS) {
+            if (Math.min(from.z, to.z) <= EPS) { below += run; belowF = Math.max(belowF, st.f || 0); }
+            else if (Math.min(from.z, to.z) > 0.5 / (units === 1 ? 25.4 : 1)) above.push({ run: run, z: Math.max(from.z, to.z), f: st.f || 0 });
+          }
+        }
         pos = { x: to.x, y: to.y, z: to.z };
       }
       if (!(bx1 >= bx0)) return fail('This program has no cutting moves.');
       if (!(minZ < 0)) return fail('Set Z0 on top of the material: this program never cuts below Z0.');
+      // Z0 on the spoilboard: much of the cutting is well above Z0 and the through cuts dip just below
+      // it (no more than 1 mm: a program cutting deeper has Z0 on top, with a facing pass or travel above).
+      // Not counted: travel at the top height, or at a feed far faster than any cut (G1 used for rapids).
+      var high = above.reduce(function (n, m) { return m.z < maxZ - EPS && m.f <= 2 * belowF ? n + m.run : n; }, 0);
+      if (minZ >= -1 / (units === 1 ? 25.4 : 1) && high > 0.25 * (high + below)) return fail('Set Z0 on top of the material: this program cuts well above Z0, as if Z0 were on the spoilboard.');
       var inches = units === 1;
       var clearZ = maxZ > 0 ? maxZ : (inches ? 0.2 : 5);
       return {

@@ -28,7 +28,7 @@ Tiling cuts a job that is bigger than your machine in pieces. The program is spl
 - A cut that crosses into the next tile lifts out at the edge, and plunges back in where it comes back.
 - Drilling cycles are drilled once, by the tile the hole is in.
 - A tool a tile doesn't use is not changed to in that tile.
-- Programs with macros, relative moves, cutter compensation, several workspaces or a rotary axis are refused.
+- Programs with macros, relative moves, cutter compensation, several workspaces or a rotary axis are refused, and so are programs with Z0 on the spoilboard (much of the cutting above Z0, and no deeper than 1 mm below it).
 - Closing ncSender between tiles is fine. If the original program is not in File Manager, load it again and Tiling continues where you left off.
 
 ## License

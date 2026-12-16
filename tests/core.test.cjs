@@ -279,6 +279,70 @@ test('programs that cannot be split safely are refused', () => {
   assert.ok(TL.readProgram('G21 G90\n#1=5\nG1 X#1 Z-1').error);
 });
 
+test('a program zeroed on the spoilboard is refused, one zeroed on top is not', () => {
+  // An 18 mm board cut in three passes, Z0 on the spoilboard, the last pass 0.2 mm into it.
+  const outline = z => [`G1 Z${z} F300`, 'G1 X2000 Y0 F1500', 'G1 X2000 Y300', 'G1 X0 Y300', 'G1 X0 Y0'];
+  const bottom = ['G21 G90', 'T1 M6', 'S18000 M3', 'G0 Z23', 'G0 X0 Y0', ...outline(12), ...outline(6), ...outline(-0.2), 'G0 Z23', 'M5', 'M30'].join('\n');
+  assert.match(TL.readProgram(bottom).error || '', /Z0 on top of the material/);
+  assert.match(TL.readProgram(bottom.replace(/G21/, 'G20').replace(/Z12/, 'Z0.47').replace(/Z6 /, 'Z0.24 ').replace(/Z-0.2/, 'Z-0.01').replace(/Z23/g, 'Z0.9').replace(/X2000/g, 'X80').replace(/Y300/g, 'Y12')).error || '', /Z0 on top/, 'inch');
+  // Two passes: half the cutting above Z0.
+  const two = ['G21 G90', 'G0 Z15', 'G0 X0 Y0', ...outline(5), ...outline(-0.3), 'G0 Z15', 'M30'].join('\n');
+  assert.match(TL.readProgram(two).error || '', /Z0 on top/);
+  // The same board zeroed on top passes.
+  assert.ok(!TL.readProgram(bottom.replace(/Z12/, 'Z-6').replace(/Z6 /, 'Z-12 ').replace(/Z-0.2/, 'Z-18.2').replace(/Z23/g, 'Z5')).error);
+});
+
+test('a program zeroed on top, with ramps, lead-ins and feed moves for travel, is not refused', () => {
+  // A 0.8 mm engraving: as shallow as a spoilboard dip, so only the travel rules keep it.
+  const prog = TL.readProgram(`G21 G90
+G0 Z10
+G0 X0 Y-5
+G1 Z1 F300
+G2 X0 Y5 Z0.6 I0 J5 F1500
+G2 X0 Y-5 Z-0.5 I0 J-5
+G1 X10 Y-5 Z0.8 F1500
+G1 X40 Y-5 Z-0.8
+G1 X2000 Y-5
+G1 X2000 Y300
+G1 X0 Y300
+G1 Z2 F300
+G1 X1000 Y300 F6000
+G1 X1000 Y150 F6000
+G1 X0 Y150 F6000
+G1 Z-0.8 F300
+G1 X500 Y150 F1500
+G1 Z10 F1500
+G1 X1500 Y0 F1500
+G1 X1500 Y300 F1500
+G1 X100 Y300 F1500
+G1 Z-0.5 F300
+G1 X200 F1500
+G0 Z10
+M30`);
+  assert.ok(!prog.error, prog.error);
+  assert.ok(TL.plan(prog, OPTS).n > 1);
+  // Short cuts, each entered by a helix that starts 2 mm above the top: a sixth of the cutting length is above.
+  const lines = ['G21 G90', 'G0 Z10'];
+  [100, 700, 1300, 1900].forEach(x => lines.push(`G0 X${x + 10} Y0`, 'G1 Z2 F300', `G2 X${x + 10} Y0 Z1.2 I-10 J0 F1500`,
+    `G2 X${x + 10} Y0 Z0.4 I-10 J0`, `G2 X${x + 10} Y0 Z-0.4 I-10 J0`, `G2 X${x + 10} Y0 Z-0.8 I-10 J0`, `G1 X${x + 300} Y0`, 'G0 Z10'));
+  lines.push('M30');
+  const helix = TL.readProgram(lines.join('\n'));
+  assert.ok(!helix.error, helix.error);
+  // Z0 on the model, the stock 1 mm higher: a facing pass above Z0, then a profile 18 mm deep.
+  const face = ['G21 G90', 'G0 Z15', 'G0 X0 Y0', 'G1 Z1 F300'];
+  for (let y = 0; y <= 300; y += 20) face.push(`G1 X${y % 40 ? 0 : 2000} Y${y} F3000`, `G1 Y${y + 20}`);
+  face.push('G0 Z15', 'G0 X0 Y0', 'G1 Z-18 F300', 'G1 X2000 F1500', 'G0 Z15', 'M30');
+  assert.ok(!TL.readProgram(face.join('\n')).error);
+  const inchFace = face.join('\n').replace('G21', 'G20').replace(/Z15/g, 'Z0.6').replace('Z1 F300', 'Z0.04 F12').replace('Z-18 F300', 'Z-0.1 F12')
+    .replace(/X2000/g, 'X80').replace(/Y(\d+)/g, (m, y) => 'Y' + y / 25);
+  assert.ok(!TL.readProgram(inchFace).error, 'inch');
+  // Travel as G1 at a retract height below the clearance, at the cutting feed, between 6 mm deep circles.
+  const hop = ['G21 G90', 'G0 Z15'];
+  for (let x = 0; x <= 1800; x += 150) hop.push(`G1 X${x + 15} Y0 Z5 F2000`, 'G1 Z-6 F300', `G2 X${x + 15} Y0 I-15 J0 F2000`, 'G1 Z5 F300');
+  hop.push('G0 Z15', 'M30');
+  assert.ok(!TL.readProgram(hop.join('\n')).error);
+});
+
 test('a job that fits needs one tile', () => {
   const prog = TL.readProgram('G21 G90\nG0 Z5\nG0 X0 Y0\nG1 Z-1 F100\nG1 X500 F1000\nG0 Z5\nM30');
   assert.strictEqual(TL.plan(prog, OPTS).n, 1);
