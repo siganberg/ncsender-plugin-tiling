@@ -11,7 +11,7 @@ Tiling cuts a job that is bigger than your machine in pieces. The program is spl
 3. Choose the locators:
    - **Dowel pins**: tile 1 drills two pin holes through the board into the spoilboard. Each tile drills two more at its end. After sliding the board, put dowel pins in the pin holes and lower the board so its holes drop onto them.
    - **Probe the holes**: each tile drills two holes in the waste at its end. After sliding the board, the 3D probe finds them, and the next tile is moved and turned to match how the board actually sits.
-   - **Bit in the hole**: no probe and no spoilboard holes. Each tile plunges two holes in the waste at its end with its last bit, the holes exactly that bit's size. After sliding the board, stop the spindle and jog the same bit down into each hole, then press **Bit is in**. The next tile is moved and turned to match, as with the probe. A fence or dog holes help keep the board straight as it slides.
+   - **Bit in the hole**: no probe and no spoilboard holes. Each tile plunges two holes in the waste at its end with the bit it ends with, the holes exactly that bit's size. After sliding the board, stop the spindle and jog the same bit down into each hole, then press **Bit is in**. The next tile is moved and turned to match, as with the probe. A fence or dog holes help keep the board straight as it slides.
 4. Press **Make tiles**. Tile 1 is loaded. Run it.
 5. Open **Tiling** again. Slide the board by the distance shown, seat it on the pins, probe the two holes or put the bit in them, then press **Load tile 2**. Repeat to the last tile.
 
@@ -21,14 +21,15 @@ Tiling cuts a job that is bigger than your machine in pieces. The program is spl
 
 ## Good to know
 
-- The locator holes are drilled by the last bit of each tile, right after its last cut. A hole wider than the bit is bored with a helix. For dowel pins and Bit in the hole every tile must end with the same straight bit: a V-bit or chamfer bit is refused.
-- Holes for the probe and for the bit are 6 mm deep. Holes for dowel pins go through the board and **Pin depth** (10 mm by default) into the spoilboard.
-- **Material thickness** starts at the program's deepest cut. For dowel pins, measure the board and set it: a pocket or engraving is not as deep as the board, and the pin holes would stop short of the spoilboard.
-- Bit in the hole needs a bit of 3 mm or more, and a spindle ncSender can see stopped: a position is not taken while the spindle runs. With a router switched by hand, switch it off yourself first.
+- The locator holes are drilled by the bit each tile ends with, right after its last cut. A hole wider than the bit is bored with a helix, in rings when it is much wider. End the program with a straight bit: a V-bit, a chamfer bit or a thread mill can't drill them and is refused, a drill can't widen a hole and a surfacing bit can't plunge.
+- Holes for the probe and for the bit are 6 mm deep, or as deep as a thinner board. Holes for dowel pins go through the board and **Pin depth** (10 mm by default) into the spoilboard.
+- **Material thickness** starts at the program's deepest cut, for each program. Measure the board and set it: a pocket or engraving is not as deep as the board, and the pin holes would stop short of the spoilboard.
+- Bit in the hole needs a bit of 3 mm or more. No position is taken while ncSender reports the spindle running. It can't see a router switched by hand: switch it off yourself first.
+- If much of the cutting is well above Z0 and nothing goes more than 1.5 mm below it, Tiling asks whether Z0 is on top of the material. With Z0 on the spoilboard the tiles would come out wrong.
 - A cut that crosses into the next tile lifts out at the edge, and plunges back in where it comes back.
 - Drilling cycles are drilled once, by the tile the hole is in.
 - A tool a tile doesn't use is not changed to in that tile.
-- Programs with macros, relative moves, cutter compensation, several workspaces or a rotary axis are refused, and so are programs with Z0 on the spoilboard (much of the cutting above Z0, and no deeper than 1 mm below it).
+- Programs with macros, relative moves, cutter compensation, several workspaces or a rotary axis are refused.
 - Closing ncSender between tiles is fine. If the original program is not in File Manager, load it again and Tiling continues where you left off.
 
 ## License
