@@ -120,6 +120,99 @@ test('dowel pins: tile 1 also drills the pin holes, through into the spoilboard'
   const code = TL.tileProgram(prog, pl, 0, TL.slide(pl, 0), 'long.nc');
   assert.strictEqual((code.match(/^G1 Z0 F300/gm) || []).length, 4);
   assert.match(code, /G2 .*Z-21 /);
+  assert.strictEqual(pl.depth, -21, 'a tiling from before Pin depth keeps 3 mm');
+});
+
+test('dowel pins: the pin depth sets how far the holes go into the spoilboard', () => {
+  const prog = TL.readProgram(long);
+  const pl = TL.plan(prog, Object.assign({}, OPTS, { mode: 'pins', pinDepth: 10 }));
+  assert.ok(Math.abs(pl.depth + 28) < 1e-9);
+  for (let k = 0; k < pl.n - 1; k++) {
+    const code = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 'long.nc');
+    const zs = code.split('(Locator holes)')[1].match(/Z-?[\d.]+/g).map(z => parseFloat(z.slice(1)));
+    assert.strictEqual(Math.min(...zs), -28, 'tile ' + (k + 1));
+  }
+  // In an inch program: 3/4 in board, 3/8 in into the spoilboard.
+  const inch = TL.readProgram(long.replace('G21', 'G20').replace(/X2000/g, 'X80').replace(/X1980/g, 'X79.2').replace(/X1900/g, 'X76').replace(/Y300/g, 'Y12').replace(/Y280/g, 'Y11.2').replace(/X100 Y150/, 'X4 Y6').replace(/Y150/g, 'Y6').replace(/I-20/g, 'I-0.8').replace(/F300/g, 'F12').replace(/F1500/g, 'F60').replace(/Z-3 /g, 'Z-0.1 ').replace(/Z-6 /g, 'Z-0.2 ').replace(/Z-2 /g, 'Z-0.05 ').replace(/Z5/g, 'Z0.2'));
+  assert.ok(!inch.error, inch.error);
+  const ip = TL.plan(inch, Object.assign({}, OPTS, { mode: 'pins', thickness: 19.05, pinDepth: 9.525 }));
+  assert.ok(Math.abs(ip.depth + 1.125) < 1e-9, 'depth ' + ip.depth);
+  assert.match(TL.tileProgram(inch, ip, 0, TL.slide(ip, 0), 'inch.nc'), /^G2 .*Z-1\.125 /m);
+});
+
+test('bit in the hole: the holes are plunged by the bit, its own size, to the probe depth', () => {
+  const prog = TL.readProgram(long);
+  const pl = TL.plan(prog, Object.assign({}, OPTS, { mode: 'bit', hole: 20 }));
+  assert.ok(!pl.error, pl.error);
+  assert.ok(pl.tiles.every(t => Math.abs(t.hole - 6.35) < 1e-9), 'the hole size is the bit, whatever Hole size says');
+  assert.ok(Math.abs(pl.depth + 6) < 1e-9);
+  for (let k = 0; k < pl.n; k++) {
+    const code = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 'long.nc'), holes = code.split('(Locator holes)')[1] || '';
+    rapidsAbove(code);
+    assert.strictEqual((holes.match(/^G1 Z-6 F300$/gm) || []).length, k < pl.n - 1 ? 2 : 0, 'tile ' + (k + 1));
+    assert.doesNotMatch(holes, /^G[23] /m, 'a plunge, not a helix');
+    assert.ok(code.split('\n').every(l => l.length <= 79 && /^[\x20-\x7e]*$/.test(l) && !/[!?~]/.test(l)));
+  }
+  // Thin material: no deeper than the board. No pin holes on tile 1.
+  const thin = TL.plan(prog, Object.assign({}, OPTS, { mode: 'bit', thickness: 4 }));
+  assert.ok(Math.abs(thin.depth + 4) < 1e-9);
+  assert.strictEqual(thin.tiles[0].holes.length, 2);
+  // The margin is checked against the bit's size; a bit too thin to find by hand is refused.
+  assert.ok(!TL.plan(prog, Object.assign({}, OPTS, { mode: 'bit', hole: 40, margin: 13 })).error);
+  assert.ok(TL.plan(prog, Object.assign({}, OPTS, { mode: 'bit', margin: 12 })).error);
+  assert.match(TL.plan(prog, Object.assign({}, OPTS, { mode: 'bit', lastDia: 2.9 })).error, /too thin/);
+  assert.ok(!TL.plan(prog, Object.assign({}, OPTS, { mode: 'bit', lastDia: 3 })).error);
+});
+
+test('bit in the hole: where the bit dropped in moves and turns the tile to match', () => {
+  const prog = TL.readProgram(long), pl = TL.plan(prog, Object.assign({}, OPTS, { mode: 'bit' }));
+  const k = 1, t = pl.tiles[k], nominal = TL.slide(pl, k), th = -0.8 * Math.PI / 180;
+  // The board slid 1.2 mm short and 0.4 mm toward the back, and turned a little.
+  const real = p => { const q = TL.apply(nominal, p); return { x: Math.cos(th) * q.x - Math.sin(th) * q.y + 1.2, y: Math.sin(th) * q.x + Math.cos(th) * q.y + 0.4 }; };
+  const F = real(t.from_holes[0]), B = real(t.from_holes[1]);
+  const T = TL.located(t.from_holes[0], t.from_holes[1], F, B);
+  assert.ok(Math.abs(T.turn + 0.8) < 1e-9);
+  // Every point of tile 2 lands where it is on the real board.
+  [{ x: 900, y: 150 }, { x: 1300, y: 0 }, { x: 1500, y: 300 }].forEach(p => {
+    const w = TL.apply(T, p), e = real(p);
+    assert.ok(Math.hypot(w.x - e.x, w.y - e.y) < 1e-9);
+  });
+  // Its own holes, for tile 3, are plunged where they are on the real board.
+  const code = TL.tileProgram(prog, pl, k, T, 'long.nc'), at = real(t.holes[0]);
+  assert.ok(code.includes('G0 X' + TL.num(at.x) + ' Y' + TL.num(at.y)), 'hole at ' + TL.num(at.x) + ',' + TL.num(at.y));
+});
+
+test('the plan knows which bit drills each tile\'s holes: the bit of its last cut', () => {
+  const two = (t2) => TL.readProgram(`G21 G90
+T1 M6
+M3 S18000
+G0 Z5
+G0 X0 Y0
+G1 Z-2 F300
+G1 X2000 F1500
+G1 Y300
+G1 X0
+G1 Y0
+G0 Z5
+T2 M6
+M3 S18000
+G0 X${t2} Y150
+G1 Z-1 F300
+G1 X${t2 + 50} F1500
+G0 Z5
+M5
+M30`);
+  [[1900, [1, 1]], [100, [2, 1]], [1000, [1, 2]]].forEach(([x, want]) => {
+    const prog = two(x), pl = TL.plan(prog, OPTS);
+    assert.strictEqual(pl.n, 3);
+    for (let k = 0; k < pl.n - 1; k++) {
+      assert.strictEqual(pl.tiles[k].bit, want[k], 'T2 at X' + x + ', tile ' + (k + 1));
+      // The tool in the spindle when the holes are drilled.
+      const code = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 't.nc'), before = code.split('(Locator holes)')[0];
+      const t = (before.match(/^T(\d+) M6$/gm) || ['T1']).pop().match(/\d+/)[0];
+      assert.strictEqual(+t, want[k], 'drilled with T' + t);
+    }
+  });
 });
 
 test('the holes found by the probe move and turn the tile to match', () => {
@@ -144,6 +237,17 @@ test('drilling points are drilled once, by the tile they belong to', () => {
     n += (code.match(/G81 X/g) || []).length;
   }
   assert.strictEqual(n, 20);
+});
+
+test('a drilling point right on the line between two tiles is drilled once', () => {
+  for (let w = 1000; w < 1200; w++) {
+    const text = x => `G20 G90\nG0 Z1\nG0 X0 Y0\nG1 Z-1 F9\nG1 X${w / 17}\nG0 Z1\nG81 X${x} Y1 Z-1 R1 F9\nG80\nG0 Z1\nM30`;
+    const o = Object.assign({}, OPTS, { longest: 700 }), line = TL.plan(TL.readProgram(text(1)), o).tiles[0].own[1];
+    const prog = TL.readProgram(text(line)), pl = TL.plan(prog, o);
+    const n = pl.tiles.filter((t, k) => /G81/.test(TL.tileProgram(prog, pl, k, TL.slide(pl, k), 'd.nc'))).length;
+    assert.strictEqual(n, 1, 'width ' + w);
+    pl.tiles.slice(1).forEach((t, k) => assert.strictEqual(t.own[0], pl.tiles[k].own[1]));
+  }
 });
 
 test('a tool a tile does not use is not changed to', () => {
@@ -186,6 +290,370 @@ test('programs that cannot be split safely are refused', () => {
   assert.ok(TL.readProgram('G21 G90\nG41 D1\nG1 X10 Z-1 F100').error);
   assert.ok(TL.readProgram('G21 G90\nG0 Z5\nG1 X10 Z1 F100').error, 'never below Z0');
   assert.ok(TL.readProgram('G21 G90\n#1=5\nG1 X#1 Z-1').error);
+});
+
+test('a program zeroed on the spoilboard is noticed, one zeroed on top is not', () => {
+  // An 18 mm board cut in three passes, Z0 on the spoilboard, the last pass 0.2 mm into it.
+  const outline = z => [`G1 Z${z} F300`, 'G1 X2000 Y0 F1500', 'G1 X2000 Y300', 'G1 X0 Y300', 'G1 X0 Y0'];
+  const bottom = ['G21 G90', 'T1 M6', 'S18000 M3', 'G0 Z23', 'G0 X0 Y0', ...outline(12), ...outline(6), ...outline(-0.2), 'G0 Z23', 'M5', 'M30'].join('\n');
+  assert.ok(TL.readProgram(bottom).lowZero);
+  assert.ok(TL.readProgram(bottom.replace(/G21/, 'G20').replace(/Z12/, 'Z0.47').replace(/Z6 /, 'Z0.24 ').replace(/Z-0.2/, 'Z-0.01').replace(/Z23/g, 'Z0.9').replace(/X2000/g, 'X80').replace(/Y300/g, 'Y12')).lowZero, 'inch');
+  // Two passes: half the cutting above Z0.
+  const two = ['G21 G90', 'G0 Z15', 'G0 X0 Y0', ...outline(5), ...outline(-0.3), 'G0 Z15', 'M30'].join('\n');
+  assert.ok(TL.readProgram(two).lowZero);
+  // Roughing much faster than the through pass; a dip of 1.2 mm; holes drilled from above the board.
+  assert.ok(TL.readProgram(bottom.replace(/F1500/, 'F6000')).lowZero);
+  assert.ok(TL.readProgram(bottom.replace('Z-0.2', 'Z-1.2')).lowZero);
+  assert.ok(TL.readProgram('G21 G90\nG0 Z25\nG0 X0 Y0\nG81 X10 Y10 Z-0.5 R20 F200\nX1500 Y10\nG80\nG0 Z25\nM30').lowZero);
+  assert.ok(!TL.readProgram('G21 G90\nG0 Z25\nG0 X0 Y0\nG81 X10 Y10 Z-12 R5 F200\nX1500 Y10\nG80\nG0 Z25\nM30').lowZero);
+  // The same board zeroed on top passes.
+  assert.strictEqual(TL.readProgram(bottom.replace(/Z12/, 'Z-6').replace(/Z6 /, 'Z-12 ').replace(/Z-0.2/, 'Z-18.2').replace(/Z23/g, 'Z5')).lowZero, false);
+});
+
+test('a program zeroed on top, with ramps, lead-ins and feed moves for travel, is not mistaken for a spoilboard zero', () => {
+  // A 0.8 mm engraving: as shallow as a spoilboard dip, so only the travel rules keep it.
+  const prog = TL.readProgram(`G21 G90
+G0 Z10
+G0 X0 Y-5
+G1 Z1 F300
+G2 X0 Y5 Z0.6 I0 J5 F1500
+G2 X0 Y-5 Z-0.5 I0 J-5
+G1 X10 Y-5 Z0.8 F1500
+G1 X40 Y-5 Z-0.8
+G1 X2000 Y-5
+G1 X2000 Y300
+G1 X0 Y300
+G1 Z2 F300
+G1 X1000 Y300 F6000
+G1 X1000 Y150 F6000
+G1 X0 Y150 F6000
+G1 Z-0.8 F300
+G1 X500 Y150 F1500
+G1 Z10 F1500
+G1 X1500 Y0 F1500
+G1 X1500 Y300 F1500
+G1 X100 Y300 F1500
+G1 Z-0.5 F300
+G1 X200 F1500
+G0 Z10
+M30`);
+  assert.strictEqual(prog.lowZero, false);
+  assert.ok(TL.plan(prog, OPTS).n > 1);
+  // Short cuts, each entered by a helix that starts 2 mm above the top: a sixth of the cutting length is above.
+  const lines = ['G21 G90', 'G0 Z10'];
+  [100, 700, 1300, 1900].forEach(x => lines.push(`G0 X${x + 10} Y0`, 'G1 Z2 F300', `G2 X${x + 10} Y0 Z1.2 I-10 J0 F1500`,
+    `G2 X${x + 10} Y0 Z0.4 I-10 J0`, `G2 X${x + 10} Y0 Z-0.4 I-10 J0`, `G2 X${x + 10} Y0 Z-0.8 I-10 J0`, `G1 X${x + 300} Y0`, 'G0 Z10'));
+  lines.push('M30');
+  const helix = TL.readProgram(lines.join('\n'));
+  assert.strictEqual(helix.lowZero, false);
+  // Z0 on the model, the stock 1 mm higher: a facing pass above Z0, then a profile 18 mm deep.
+  const face = ['G21 G90', 'G0 Z15', 'G0 X0 Y0', 'G1 Z1 F300'];
+  for (let y = 0; y <= 300; y += 20) face.push(`G1 X${y % 40 ? 0 : 2000} Y${y} F3000`, `G1 Y${y + 20}`);
+  face.push('G0 Z15', 'G0 X0 Y0', 'G1 Z-18 F300', 'G1 X2000 F1500', 'G0 Z15', 'M30');
+  assert.strictEqual(TL.readProgram(face.join('\n')).lowZero, false);
+  const inchFace = face.join('\n').replace('G21', 'G20').replace(/Z15/g, 'Z0.6').replace('Z1 F300', 'Z0.04 F12').replace('Z-18 F300', 'Z-0.1 F12')
+    .replace(/X2000/g, 'X80').replace(/Y(\d+)/g, (m, y) => 'Y' + y / 25);
+  assert.strictEqual(TL.readProgram(inchFace).lowZero, false, 'inch');
+  // Travel as G1 at a retract height below the clearance, at the cutting feed, between 6 mm deep circles.
+  const hop = ['G21 G90', 'G0 Z15'];
+  for (let x = 0; x <= 1800; x += 150) hop.push(`G1 X${x + 15} Y0 Z5 F2000`, 'G1 Z-6 F300', `G2 X${x + 15} Y0 I-15 J0 F2000`, 'G1 Z5 F300');
+  hop.push('G0 Z15', 'M30');
+  assert.strictEqual(TL.readProgram(hop.join('\n')).lowZero, false);
+  // The same travel in a 0.5 mm engraving: reached by lifting, so not a cut.
+  assert.strictEqual(TL.readProgram(hop.join('\n').replace(/Z-6/g, 'Z-0.5')).lowZero, false);
+});
+
+/** Runs a program: where the machine is for every move, what tool is in, and anything unsafe. A tool change leaves the machine far away. */
+function run(code) {
+  let p = { x: 9999, y: 9999, z: 50 }, g = 0, tool = 0, next = 0, on = false, ended = false;
+  const moves = [], bad = [];
+  code.split('\n').forEach(line => {
+    const c = line.replace(/\([^)]*\)/g, '').trim(), at = p, deep = () => p.z < -1e-6;
+    if (!c) return;
+    if (ended) bad.push('after the end: ' + line);
+    const w = {}; let m6 = false, cycle = false;
+    (c.match(/[A-Z]-?[\d.]+/g) || []).forEach(q => {
+      const l = q[0], v = parseFloat(q.slice(1));
+      if (l === 'G') { if (v <= 3) g = v; if (v === 81) cycle = true; }
+      else if (l === 'M') {
+        if (v === 3) on = true;
+        if (v === 5 || v === 6 || v === 30) { if (deep()) bad.push('in the material: ' + line); if (v !== 6) on = false; }
+        if (v === 6) m6 = true;
+        if (v === 30) ended = true;
+      } else if (l === 'T') next = v; else w[l] = v;
+    });
+    if (m6) { tool = next; p = { x: -7777, y: -7777, z: 50 }; return; }
+    if (cycle) { moves.push({ g: 1, a: { x: w.X, y: w.Y, z: w.R }, b: { x: w.X, y: w.Y, z: w.Z }, tool, on }); p = { x: w.X, y: w.Y, z: p.z }; return; }
+    if (w.X === undefined && w.Y === undefined && w.Z === undefined) return;
+    p = { x: w.X ?? p.x, y: w.Y ?? p.y, z: w.Z ?? p.z };
+    const across = Math.hypot(p.x - at.x, p.y - at.y) > 1e-6;
+    if (g === 0 && across && Math.min(p.z, at.z) < 0) bad.push('rapid across at depth: ' + line);
+    if (g !== 0 && across && at.x < -7000) bad.push('feeds from the changer: ' + line);
+    if (g !== 0 && p.z < 0 && !on) bad.push('cuts with the spindle off: ' + line);
+    moves.push({ g, a: at, b: p, tool, on, line });
+  });
+  return { moves, bad };
+}
+const HEAD = ['G21 G90', 'T1 M6', 'M3 S9000', 'G0 Z5'];
+const tiles = (lines, o) => {
+  const prog = TL.readProgram(lines.join('\n')), pl = TL.plan(prog, Object.assign({}, OPTS, o));
+  assert.ok(!prog.error && !pl.error, prog.error || pl.error);
+  return pl.tiles.map((t, k) => Object.assign(run(TL.tileProgram(prog, pl, k, TL.slide(pl, k), 't.nc')), { t, pl }));
+};
+
+test('after a tool change the bit goes to its spot before it plunges', () => {
+  const [one] = tiles([...HEAD, 'G0 X1500 Y50', 'G1 Z-1 F200', 'G0 Z5', 'G0 X100 Y50', 'G1 Z-1 F200', 'G0 Z5',
+    'T2 M6', 'M3 S9000', 'G0 X100 Y50', 'G1 Z-12 F200', 'G0 Z5', 'M5', 'M30']);
+  assert.deepStrictEqual(one.bad, []);
+  assert.ok(one.moves.some(m => m.tool === 2 && m.b.z === -12 && m.b.x === 100 && m.b.y === 50));
+  // Through a tool this tile leaves out, which parks where the next one starts.
+  const [skip] = tiles([...HEAD, 'G0 X0 Y50', 'G1 Z-3 F200', 'G1 X2000 F900', 'G0 Z5', 'T2 M6', 'M3 S9000', 'G0 X1900 Y10', 'G1 Z-1 F200', 'G0 Z5', 'G0 X0 Y0',
+    'T3 M6', 'M3 S9000', 'G0 X0 Y0', 'G1 Z-3 F200', 'G1 X300', 'G0 Z5', 'M5', 'M30']);
+  assert.deepStrictEqual(skip.bad, []);
+  assert.ok(skip.moves.some(m => m.tool === 3 && m.a.x === 0 && m.a.y === 0 && m.a.z === -3 && m.b.x === 300));
+});
+
+test('a cut that leaves the tile for good lifts before the spindle stops or the tool changes', () => {
+  const all = tiles([...HEAD, 'G0 X0 Y0', 'G1 Z-6 F300', 'G1 X2000 F1500', 'G0 Z5', 'M5', 'T2 M6', 'M3 S9000', 'G0 X2000 Y20', 'G1 Z-6 F300', 'G1 X0 F1500', 'G0 Z5', 'M5', 'M30']);
+  all.forEach(r => assert.deepStrictEqual(r.bad, []));
+});
+
+test('a rapid back through a slot at depth does not leave the bit down in the tiles it crosses', () => {
+  const back = [...HEAD, 'G0 X0 Y0', 'G1 Z-3 F300', 'G1 X2000 F1500', 'G0 X0 M0', 'G0 Z5', 'M5', 'M30'];
+  ['probe', 'bit', 'pins'].forEach(mode => tiles(back, { mode, pinDepth: 10 }).slice(1).forEach(r => {
+    const at = r.moves[r.moves.length - 1].b;
+    assert.ok(at.z >= 5, mode + ' tile ' + (r.t.k + 1) + ' ends at Z' + at.z);
+    assert.deepStrictEqual(r.bad.filter(b => !/rapid across/.test(b)), []);
+  }));
+});
+
+test('a tile with no cuts drills its holes before the spindle stops', () => {
+  const all = tiles([...HEAD, 'G0 X0 Y0', 'G1 Z-1 F300', 'G1 X100', 'G0 Z5', 'G0 X1900', 'G1 Z-1 F300', 'G1 X2000', 'G0 Z5', 'M5', 'M30']);
+  all.forEach(r => assert.deepStrictEqual(r.bad, []));
+  assert.ok(all[1].moves.some(m => m.b.z === -6 && m.on && m.tool === 1));
+  assert.strictEqual(all[1].t.bit, 1);
+});
+
+test('a tool named on a line of its own is the one changed to, and one picked early is not in yet', () => {
+  const [one] = tiles([...HEAD, 'G0 X0 Y0', 'G1 Z-1 F300', 'G1 X100', 'G0 Z5', 'T2', 'M6', 'G0 X1900 Y0', 'G1 Z-1 F300', 'G1 X2000', 'G0 Z5',
+    'T3', 'M6', 'G0 X50 Y0', 'G1 Z-2 F300', 'G1 X80', 'G0 Z5', 'M5', 'M30']);
+  assert.ok(one.moves.filter(m => m.b.z === -2).every(m => m.tool === 3));
+  assert.strictEqual(one.t.bit, 3);
+  const early = TL.readProgram(['G21 G90', 'T1 M6', 'T2', 'M3 S9000', 'G0 Z5', 'G0 X0 Y0', 'G1 Z-1 F300', 'G1 X2000', 'G0 Z5', 'M6', 'G0 X0 Y5', 'G1 Z-1 F300', 'G1 X9', 'G0 Z5', 'M30'].join('\n'));
+  assert.deepStrictEqual(early.tools, [1, 2]);
+  assert.deepStrictEqual(TL.plan(early, OPTS).tiles.map(t => t.bit), [2, 1, 1]);
+});
+
+test('the holes come after a ramp out of the material, and are drilled by the bit the plan names', () => {
+  const ramp = [...HEAD, 'G0 X400 Y0', 'G1 Z-6 F300', 'G1 X100 Z1 F900', 'G0 Z5', 'G0 X1900', 'G1 Z-1 F300', 'G1 X2000', 'G0 Z5', 'M5', 'M30'];
+  const [one] = tiles(ramp);
+  const cut = one.moves.findIndex(m => m.a.x === 400 && m.a.z === -6 && m.b.x === 100 && m.b.z === 1), hole = one.moves.findIndex(m => Math.abs(m.b.y) > 10 && Math.abs(m.b.y) < 50);
+  assert.ok(cut >= 0 && cut < hole, 'the ramp is cut, before the holes');
+  // T2 ramps down from above and only reaches the material in the next tile.
+  const cross = tiles([...HEAD, 'G0 X0 Y0', 'G1 Z-1 F300', 'G1 X2000 F900', 'G0 Z5', 'T2 M6', 'M3 S9000', 'G0 X650 Y0', 'G1 X760 Z-3 F300', 'G0 Z5', 'M5', 'M30']);
+  assert.deepStrictEqual(cross.map(r => r.t.bit), [1, 2, 1]);
+});
+
+test('every bit is known by its own size: the holes come out the size asked for, with nothing left standing', () => {
+  const lines = [...HEAD, 'G0 X0 Y0', 'G1 Z-1 F300', 'G1 X2000 F900', 'G0 Z5', 'T2 M6', 'M3 S9000', 'G0 X900 Y0', 'G1 Z-1 F300', 'G1 X950', 'G0 Z5', 'M5', 'M30'];
+  const dias = { 1: 3.175, 2: 8 }, all = tiles(lines, { dias });
+  assert.deepStrictEqual(all.map(r => r.t.bit), [1, 2, 1]);
+  all.slice(0, 2).forEach(r => r.t.holes.forEach(h => {
+    const c = TL.apply(TL.slide(r.pl, r.t.k), h), rb = dias[r.t.bit] / 2;
+    const radii = [...new Set(r.moves.filter(m => m.b.z === -6 && Math.hypot(m.b.x - c.x, m.b.y - c.y) < 6).map(m => +Math.hypot(m.b.x - c.x, m.b.y - c.y).toFixed(3)))].sort((a, b) => a - b);
+    assert.ok(Math.abs(radii[radii.length - 1] + rb - 5) < 2e-3, 'tile ' + (r.t.k + 1) + ' hole radius ' + (radii[radii.length - 1] + rb));
+    assert.ok(radii.filter(q => q > 0)[0] <= rb, 'the first ring clears the middle');
+    radii.filter(q => q > 0).forEach((q, i, a) => { if (i) assert.ok(q - a[i - 1] < 2 * rb, 'no ridge between rings'); });
+  }));
+  // Bit in the hole: each tile's holes are its own bit's size.
+  assert.deepStrictEqual(tiles(lines, { dias, mode: 'bit' }).map(r => r.t.hole), [3.175, 8, 3.175]);
+  // Only the bits that drill are checked: a thin or wide one that ends the last tile doesn't matter.
+  const last = lines.map(l => l.replace('X900', 'X1900').replace('X950', 'X1950'));
+  [1, 25].forEach(d => assert.ok(!TL.plan(TL.readProgram(last.join('\n')), Object.assign({}, OPTS, { mode: 'bit', dias: { 1: 6.35, 2: d } })).error));
+  assert.ok(TL.plan(TL.readProgram(lines.join('\n')), Object.assign({}, OPTS, { dias: { 1: 6.35, 2: 12.7 } })).error);
+});
+
+test('a pin hole the size of the bit is pecked', () => {
+  const [one] = tiles([...HEAD, 'G0 X0 Y0', 'G1 Z-1 F300', 'G1 X2000', 'G0 Z5', 'M5', 'M30'], { mode: 'pins', hole: 6.35, pinDepth: 10 });
+  const down = one.moves.filter(m => m.g === 1 && m.b.z < m.a.z && m.b.z < -2);
+  assert.strictEqual(Math.min(...down.map(m => m.b.z)), -28);
+  assert.ok(down.filter(m => m.b.z === -28).every(m => m.a.z - m.b.z <= 6.35 + 0.5 + 1e-6));
+});
+
+test('arcs are measured where they really reach, in inches too', () => {
+  const inch = TL.readProgram('G20 G90\nG0 Z0.5\nG0 X0 Y0\nG1 Z-0.1 F20\nG1 X60 F80\nG1 Y12\nG3 X0 Y12 I-30 J-20\nG1 Y0\nG0 Z0.5\nM30');
+  assert.ok(Math.abs(inch.y1 - (12 - 20 + Math.hypot(30, 20))) < 1e-9, 'top ' + inch.y1);
+  // A tiling started with v0.1.0 keeps the bounds its first tile was made with.
+  assert.ok(inch.v1.y1 < inch.y1 - 1);
+  const mm = TL.readProgram(long);
+  assert.deepStrictEqual([mm.v1.x0, mm.v1.x1, mm.v1.y0, mm.v1.y1], [mm.x0, mm.x1, mm.y0, mm.y1]);
+});
+
+test('what a tile adds is safe for any controller, and a program without F still gets one', () => {
+  const prog = TL.readProgram('G21 G90\nG0 Z5\nG0 X0 Y0\nG1 Z-1\nG1 X2000 F900\nG0 Z5\nM30'), pl = TL.plan(prog, OPTS);
+  const code = TL.tileProgram(prog, pl, 0, TL.slide(pl, 0), 'Küche - what now?! ~50% (final) ' + 'x'.repeat(80) + '.nc');
+  code.split('\n').forEach(l => assert.ok(l.length <= 79 && /^[\x20-\x7e]*$/.test(l) && !/[!?~]/.test(l), l));
+  assert.match(code, /^\(Tiling: tile 1 of 3, .*\)$/m);
+  assert.match(code, /^G1 Z-1 F\d/m);
+});
+
+test('a tile with no cuts drills with the last bit that cuts, not with what is put in at the end', () => {
+  ['probe', 'bit', 'pins'].forEach(mode => {
+    const all = tiles([...HEAD, 'G0 X0 Y0', 'G1 Z-3 F300', 'G1 X100 F1500', 'G0 Z5', 'G0 X1900', 'G1 Z-3', 'G1 X2000', 'G0 Z5', 'M5', 'T0 M6', 'M30'], { mode, pinDepth: 10 });
+    all.forEach(r => assert.deepStrictEqual(r.bad, []));
+    assert.deepStrictEqual(all.map(r => r.t.bit), [1, 1, 1]);
+    const depth = all[1].pl.depth;
+    assert.ok(all[1].moves.some(m => m.b.z === depth && m.on && m.tool === 1), mode);
+    const two = tiles([...HEAD, 'G0 X0 Y0', 'G1 Z-3 F300', 'G1 X100 F1500', 'G0 Z5', 'M5', 'T2 M6', 'M3 S9000', 'G0 X1900 Y0', 'G1 Z-3', 'G1 X2000', 'G0 Z5', 'M5', 'T3 M6', 'M30'], { mode, pinDepth: 10 });
+    two.forEach(r => assert.deepStrictEqual(r.bad, []));
+    assert.deepStrictEqual(two.map(r => r.t.bit), [1, 2, 2]);
+    assert.ok(two[1].moves.filter(m => m.b.z === depth).every(m => m.tool === 2), mode);
+  });
+});
+
+/** The lines of tile k. */
+const code = (lines, k, o) => { const prog = TL.readProgram(lines.join('\n')); assert.ok(!prog.error, prog.error); const pl = TL.plan(prog, Object.assign({}, OPTS, o)); return TL.tileProgram(prog, pl, k, TL.slide(pl, k), 't').split('\n'); };
+
+test('what a left out part had set is said again', () => {
+  const cut = (a, b) => [`G0 X${a} Y0`, 'G1 Z-1 F300', `G1 X${b} F900`, 'G0 Z5'];
+  // T1 only cuts in tile 1; units, workspace, speed, coolant and G90 come from its part or from T2's.
+  const out = code(['T1 M6', 'G21 G90 G55 G17', 'S9000 M3', 'G0 Z5', ...cut(0, 10), 'S12000 M7', 'M8', 'T2 M6', ...cut(0, 2000), 'G91 G28 Z0', 'T3 M6', 'G90', ...cut(0, 20), 'T4 M6', ...cut(1500, 1600), 'M5 M9', 'M30'], 1);
+  assert.ok(out.indexOf('G21 G55 G90 G17') === 1 && out[2] === 'T2 M6' && out[3] === 'S12000 M3 M7 M8', out.join('\n'));
+  const last = code(['T1 M6', 'G21 G90 G55 G17', 'S9000 M3', 'G0 Z5', ...cut(0, 10), 'T2 M6', ...cut(0, 2000), 'G91 G28 Z0', 'T3 M6', 'G90', ...cut(0, 20), 'T4 M6', ...cut(1500, 1600), 'M5', 'M30'], 2);
+  assert.strictEqual(last[last.indexOf('T4 M6') - 1], 'G90');
+  // Nothing is added when nothing was left out, or when the part sets it itself.
+  const plain = code([...HEAD, ...cut(0, 2000), 'M5', 'T2 M6', 'M3 S5000', ...cut(0, 2000), 'M5', 'M30'], 0);
+  assert.strictEqual(plain.filter(l => /^G90$|^S\d+$|^M3$/.test(l)).length, 0);
+  const own = code([...HEAD, ...cut(0, 2000), 'M5', 'T2 M6', 'M3 S5000', ...cut(0, 9), 'M5', 'T3 M6', 'S7000 M3', ...cut(0, 2000), 'M5', 'M30'], 1);
+  assert.strictEqual(own[own.indexOf('T3 M6') + 1], 'S7000 M3');
+  // Its spindle start is its own, also when the one left out never stopped.
+  const on = code([...HEAD, ...cut(0, 2000), 'M5', 'T2 M6', 'M3 S5000', ...cut(0, 9), 'T3 M6', 'S7000 M3', ...cut(0, 2000), 'M5', 'M30'], 1);
+  assert.strictEqual(on[on.indexOf('T3 M6') + 1], 'S7000 M3');
+  // A change on the line that stops the spindle is not made either.
+  const stop = code([...HEAD, ...cut(0, 2000), 'M5 T2 M6', 'M3 S5000', ...cut(0, 9), 'M5', 'M30'], 1);
+  assert.ok(stop.includes('M5') && !stop.some(l => /T2|M6/.test(l) && !/T1/.test(l)), stop.join('\n'));
+});
+
+test('holes and re-entries go at the feeds of their own bit', () => {
+  const air = code([HEAD[0], HEAD[1], HEAD[2], 'G1 Z15 F2500', 'G0 X0 Y0', 'G1 Z5', 'G1 Z1 F300', 'G1 Z-3', 'G1 X2000 F2500', 'G0 Z15', 'M5', 'M30'], 1, { mode: 'bit' });
+  assert.ok(air.filter(l => /^G1 Z-/.test(l)).length >= 3 && air.filter(l => /^G1 Z-/.test(l)).every(l => / F300$/.test(l)), air.join('\n'));
+  const two = code([...HEAD, 'G0 X0 Y0', 'G1 Z-3 F1200', 'G1 X2000 F5000', 'G0 Z5', 'M5', 'T2 M6', 'M3 S9000', 'G0 X0 Y0', 'G1 Z-4 F150', 'G1 X2000 F600', 'G0 Z5', 'M5', 'M30'], 0, { dias: { 1: 6.35, 2: 3.175 } });
+  const holes = two.slice(two.indexOf('(Locator holes)'), two.lastIndexOf('M5')).map(l => (l.match(/ F(\d+)$/) || [])[1]).filter(Boolean);
+  assert.deepStrictEqual([...new Set(holes)].sort(), ['150', '600']);
+  // A bit that only ramps goes straight down slowly.
+  const ramp = code([...HEAD, 'G0 X0 Y0', 'G1 X100 Z-3 F4000', 'G1 X2000', 'G0 Z5', 'M5', 'M30'], 1);
+  assert.ok(ramp.includes('G1 Z-3 F250'), ramp.join('\n'));
+});
+
+test('codes that give the axis words another meaning are refused, the usual ones are not', () => {
+  const job = l => TL.readProgram(['G21 G90', 'G0 Z5', 'G0 X0 Y0', 'G1 Z-3 F300', 'G1 X2000', 'G0 Z5', l, 'M30'].join('\n')).error || '';
+  ['G84 X100 Y20 Z-10 R2', 'G43.1 Z-12.5', 'G5 X10 Y10 I1 J1 P1 Q1', 'G93', 'G90.1', 'G76 X1 Z-2'].forEach(l => assert.match(job(l), /can't be split/, l));
+  ['G43 H1 Z5', 'G0 G49 Z5', 'G53 G0 Z0', 'G28 Z0', 'G0 G40 X5', 'G64 P0.01', 'G4 P1', 'G94 G1 Z5 F100', 'G17 G54 G0 X5', 'G0 G91.1 X5'].forEach(l => assert.strictEqual(job(l), '', l));
+});
+
+test('a stop or the end on the line of a move comes after it', () => {
+  const end = code([...HEAD, 'G0 X0 Y0', 'G1 Z-3 F300', 'G1 X1990 F900', 'G0 Z5 M0', 'G1 Z-3', 'G1 X2000', 'M9 G0 Z5 M30'], 2);
+  assert.deepStrictEqual(end.slice(-3), ['M9', 'G0 Z5', 'M30']);
+  assert.strictEqual(end[end.indexOf('M0') - 1], 'G0 Z5');
+});
+
+test('an arc given by its radius is written from its centre', () => {
+  const lines = ['G21 G90', 'G0 Z5', 'G0 X0 Y20', 'G1 Z-3 F300', 'G1 X1000 F900', 'G2 X1000 Y40 R10', 'G1 X2000', 'G0 Z5', 'M30'], prog = TL.readProgram(lines.join('\n')), pl = TL.plan(prog, OPTS);
+  for (let q = 1; q < 200; q++) {
+    const th = q * 2e-4, T = { c: Math.cos(th), s: Math.sin(th), tx: -500, ty: 3 };
+    const out = TL.tileProgram(prog, pl, 1, T, 't').split('\n'), n = out.findIndex(l => /^G2 /.test(l)), at = w => l => parseFloat((l.match(new RegExp(w + '(-?[\\d.]+)')) || [])[1]);
+    assert.ok(!/R/.test(out[n]), out[n]);
+    const [x0, y0, x, y, i, j] = [at('X')(out[n - 1]), at('Y')(out[n - 1]), ...['X', 'Y', 'I', 'J'].map(w => at(w)(out[n]))];
+    assert.ok(Math.abs(Math.hypot(i, j) - Math.hypot(x - x0 - i, y - y0 - j)) < 0.002, out[n]);
+  }
+});
+
+test('moves above the material after the last cut do not start from a locator hole', () => {
+  const prog = TL.readProgram([...HEAD, 'G0 X0 Y0', 'G1 Z-3 F300', 'G1 X300 F900', 'G1 Z1 F300', 'G3 X300 Y20 I0 J10', 'G1 X200', 'G0 Z5', 'G0 X1900', 'G1 Z-3', 'G1 X2000', 'G0 Z5', 'M5', 'M30'].join('\n')), pl = TL.plan(prog, OPTS);
+  const text = TL.tileProgram(prog, pl, 0, TL.slide(pl, 0), 't'), r = run(text);
+  assert.deepStrictEqual(r.bad, []);
+  const arc = r.moves.find(m => /^G3 /.test(m.line));
+  assert.deepStrictEqual([arc.a.x, arc.a.y, arc.a.z], [300, 0, 1]);
+  assert.ok(!r.moves.some(m => m.g === 1 && m.b.x === 300 && m.b.y === 0 && m.b.z < 0 && m.a.z > 0), 'not cut again');
+});
+
+test('a standing arc that dips between its ends is a cut, as deep as it goes, in inches too', () => {
+  const p = TL.readProgram([...HEAD, 'G0 X0 Y0', 'G1 Z-1 F300', 'G1 X2000 F900', 'G0 Z5', 'T2 M6', 'M3 S9000', 'G0 X100 Y0', 'G0 Z0.5', 'G18 G2 X120 Z0.5 I10 K0 F900', 'G17', 'G0 Z5', 'M5', 'M30'].join('\n'));
+  assert.ok(Math.abs(p.minZ + 9.5) < 0.01, String(p.minZ));
+  assert.deepStrictEqual(p.tools, [1, 2]);
+  assert.strictEqual(TL.plan(p, OPTS).tiles[0].bit, 2);
+  // v0.1.0 took no notice of it, and a tiling started with it keeps those bounds.
+  const far = TL.readProgram(['G21 G90', 'G0 Z5', 'G0 X0 Y0', 'G1 Z-1 F300', 'G1 X2000 F900', 'G0 Z0.5', 'G0 X2100', 'G18 G2 X2120 Z0.5 I10 K0', 'G0 Z5', 'M30'].join('\n'));
+  assert.deepStrictEqual([far.x1, far.v1.x1], [2120, 2000]);
+  const arcs = (u, k) => TL.readProgram([u + ' G90', `G0 Z${5 / k}`, 'G0 X0 Y0', `G1 Z${-1 / k} F9`, `G1 X${2000 / k}`, `G18 G2 X${2050 / k} Z${-1 / k} I${25 / k} K0`, `G0 Z${5 / k}`, 'M30'].join('\n')).steps.find(s => s.t === 'arc3').pts.length;
+  assert.ok(Math.abs(arcs('G20', 25.4) - arcs('G21', 1)) <= 1);
+});
+
+test('an inch arc that only grazes a tile is known to the plan', () => {
+  for (let q = 0; q < 200; q++) {
+    const x = 24.2 + q * 0.005, prog = TL.readProgram(['G20 G90', 'T1 M6', 'M3 S9000', 'G0 Z0.2', 'G0 X0 Y0', 'G1 Z-0.1 F9', 'G1 X78', 'G0 Z0.2', 'M5', 'T2 M6', 'M3 S9000', `G0 X${x} Y3`, 'G1 Z-0.1', `G2 X${x} Y3 I0 J1`, 'G0 Z0.2', 'M5', 'M30'].join('\n'));
+    const pl = TL.plan(prog, Object.assign({}, OPTS, { longest: 700 }));
+    pl.tiles.slice(0, -1).forEach((t, k) => {
+      const out = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 't'), before = out.slice(0, out.indexOf('(Locator holes)'));
+      assert.strictEqual(+before.match(/T(\d) M6(?![\s\S]*T\d M6)/)[1], t.bit);
+      assert.ok(!/T2 M6/.test(out) || t.bit === 2, 'x ' + x + ' tile ' + (k + 1));
+    });
+  }
+});
+
+test('a hole size that misses the bit by a rounding is the size of the bit', () => {
+  const prog = TL.readProgram(long);
+  [3.17, 3.175, 3.18].forEach(hole => assert.strictEqual(TL.plan(prog, Object.assign({}, OPTS, { hole, lastDia: 3.175 })).tiles[0].hole, 3.175));
+  assert.match(TL.plan(prog, Object.assign({}, OPTS, { hole: 5, lastDia: 6.35 }), v => v / 25.4 + ' in').error, /0\.25 in/);
+});
+
+test('a tile is known as one of its own tiling only', () => {
+  const text = code([...HEAD, 'G0 X0 Y0', 'G1 Z-1 F300', 'G1 X2000', 'G0 Z5', 'M30'], 1).join('\n');
+  assert.strictEqual(TL.tileOf(text, 3, 't'), 2);
+  assert.strictEqual(TL.tileOf(text, 5, 't'), 0);
+  assert.strictEqual(TL.tileOf(text, 3, 'other.nc'), 0);
+  assert.strictEqual(TL.tileOf('(Tiling: tile 2 of 3, K\u00fcche (a).nc)\nG21', 3, 'K\u00fcche (a).nc'), 2);
+  assert.strictEqual(TL.tileOf('G21', 3, 't'), null);
+});
+
+test('random programs: every tile is safe, its holes are drilled by the named bit, and nothing is left uncut', () => {
+  let seed = 7;
+  const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 2147483648 * n); };
+  for (let i = 0; i < 1500; i++) {
+    const lines = ['G21 G90'], cuts = [];
+    for (let j = 0, n = 1 + rnd(4); j < n; j++) {
+      const t = 1 + rnd(3);
+      lines.push(rnd(2) ? `T${t} M6` : `T${t}\nM6`, 'M3 S9000', 'G0 Z5');
+      for (let c = 0, m = 1 + rnd(3); c < m; c++) {
+        let x = rnd(41) * 50, y = rnd(7) * 50; const z = -1 - rnd(6);
+        if (rnd(5) === 0) { lines.push(`G81 X${x} Y${y} Z${z} R2 F200`, 'G80'); continue; }
+        lines.push(`G0 X${x} Y${y}`, `G1 Z${z} F300`);
+        for (let q = 0, k = 1 + rnd(3); q < k; q++) {
+          const nx = rnd(41) * 50, ny = rnd(7) * 50;
+          lines.push(`G1 X${nx} Y${ny} F1500`); cuts.push([{ x, y }, { x: nx, y: ny }, t]); x = nx; y = ny;
+        }
+        lines.push('G0 Z5');
+      }
+      lines.push('M5');
+    }
+    lines.push('G0 X0 Y0', 'M30');
+    const text = lines.join('\n'), axis = rnd(4) ? 'x' : 'y', prog = TL.readProgram(text);
+    if (prog.error) continue;
+    const pl = TL.plan(prog, Object.assign({}, OPTS, { axis, longest: axis === 'x' ? 900 : 200, dias: { 1: 3.175, 2: 6.35, 3: 8 }, mode: ['pins', 'probe', 'bit'][rnd(3)], pinDepth: 10 }));
+    assert.ok(!pl.error, pl.error);
+    const done = [];
+    pl.tiles.forEach((t, k) => {
+      const code = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 'r.nc'), r = run(code), where = 'program ' + i + ' tile ' + (k + 1) + '\n' + text;
+      assert.deepStrictEqual(r.bad, [], where);
+      const back = q => pl.axis === 'x' ? { x: q.x + t.shift, y: q.y } : { x: q.x, y: q.y + t.shift };
+      r.moves.forEach(m => { if (m.g && Math.min(m.a.z, m.b.z) < 0) done.push([back(m.a), back(m.b), m.tool]); });
+      t.holes.forEach(h => {
+        const hit = r.moves.filter(m => { const q = back(m.b); return Math.abs(m.b.z - pl.depth) < 1e-6 && Math.hypot(q.x - h.x, q.y - h.y) <= t.hole / 2; });
+        assert.ok(hit.length && hit.every(m => m.tool === t.bit && m.on), 'hole by T' + t.bit + ' ' + where);
+      });
+    });
+    cuts.forEach(([a, b, tool]) => dense([[a, b]], 40).forEach(p => assert.ok(done.some(d => d[2] === tool && dist(p, d[0], d[1]) < 0.02), 'uncut ' + JSON.stringify(p) + ' T' + tool + ' program ' + i + '\n' + text)));
+  }
 });
 
 test('a job that fits needs one tile', () => {

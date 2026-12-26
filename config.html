@@ -146,6 +146,22 @@
     var CYCLES = [73, 81, 82, 83, 85, 86, 89];
     function isCycle(g) { return CYCLES.indexOf(g) >= 0; }
 
+    /** Notes in m what a line sets for good: units, workspace, G90/G91, plane, feed mode, spindle, coolant. */
+    var MODES = { units: [20, 21], abs: [90, 91], plane: [17, 18, 19], per: [94, 95] };
+    function noteModes(m, code) {
+      words(code).forEach(function (w) {
+        if (w.l === 'S') m.s = w.t;
+        else if (w.l === 'M' && w.v >= 3 && w.v <= 5) m.spin = w.v;
+        else if (w.l === 'M' && w.v === 7) m.mist = 'M7';
+        else if (w.l === 'M' && w.v === 8) m.flood = 'M8';
+        else if (w.l === 'M' && w.v === 9) m.mist = m.flood = '';
+        else if (w.l === 'G' && w.v >= 54 && w.v < 60) m.wcs = 'G' + w.v;
+        else if (w.l === 'G') for (var k in MODES) if (MODES[k].indexOf(w.v) >= 0) m[k] = 'G' + w.v;
+      });
+    }
+    // G codes that take no axis words of their own: a move on their line is the usual one.
+    var PLAIN = [0, 1, 2, 3, 17, 18, 19, 20, 21, 28, 30, 40, 43, 49, 50, 53, 61, 61.1, 64, 80, 90, 91, 91.1, 94, 95, 97, 98, 99];
+
     /**
      * Reads the program into one step per line. Refuses what can't be cut in
      * pieces safely. Positions are in the program's own units.
@@ -155,8 +171,18 @@
       var st = { motion: 0, abs: true, plane: 17, f: null, tool: 0, ret: 98, cz: null, cr: null, cq: null, cp: null };
       var pos = { x: null, y: null, z: null }, units = 0, wcs = {};
       var minZ = Infinity, maxZ = -Infinity, rapidLow = Infinity, plungeF = null, cutF = null;
+      // Each tool's own feeds: straight down into the material (the slowest), and across it. What the lines so far set.
+      var feeds = {}, modes = {}, lastTool = 0;
+      var feed = function (k, v) { var t = feeds[st.tool] = feeds[st.tool] || {}; if (v) t[k] = k === 'plunge' && t[k] ? Math.min(t[k], v) : v; };
+      // Feed length across the material: at or below Z0, and well above it on the way down (to check the zero).
+      var below = 0, high = 0, sinking = false;
+      // T alone only picks the next tool; M6 puts it in the spindle. Before any M6, T names the tool that is in.
+      var next = 0, changed = false;
       var bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity, tools = [], strokes = [], pen = null;
       var widen = function (p) { bx0 = Math.min(bx0, p.x); bx1 = Math.max(bx1, p.x); by0 = Math.min(by0, p.y); by1 = Math.max(by1, p.y); };
+      // The bounds as v0.1.0 measured them (arcs loosely), for a tiling started with it.
+      var v1 = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+      var widen1 = function (p) { v1.x0 = Math.min(v1.x0, p.x); v1.x1 = Math.max(v1.x1, p.x); v1.y0 = Math.min(v1.y0, p.y); v1.y1 = Math.max(v1.y1, p.y); };
 
       for (var i = 0; i < lines.length; i++) {
         var raw = lines[i], s = splitLine(raw), c = s.code;
@@ -167,11 +193,13 @@
           var x = ws[w];
           if (x.l === 'G') gs.push(x.v);
           else if (x.l === 'M' && x.v === 6) m6 = true;
-          else if (x.l === 'T') st.tool = x.v;
+          else if (x.l === 'T') next = x.v;
           else if (x.l === 'F') st.f = x.v;
           else if (x.l !== 'M' && x.l !== 'S' && x.l !== 'N') has[x.l] = x.v;
           if (x.l === 'A' || x.l === 'B' || x.l === 'C') return fail('This is a rotary program. Tiling only works with flat parts.');
         }
+        if (m6 || !changed) st.tool = next;
+        if (m6) changed = true;
         for (var g = 0; g < gs.length; g++) {
           var v = gs[g];
           if (v === 20) units |= 1;
@@ -185,13 +213,20 @@
           else if (v === 53 || v === 28 || v === 30) special = true;
           else if (v >= 54 && v < 60) wcs[v] = 1;
           else if (v === 10 || v === 92 || v === 52 || (v >= 38 && v < 39)) return fail('This program changes the work zero or probes, so it can\'t be split safely.');
+          else if (v === 93) return fail('This program uses inverse time feed (G93), so it can\'t be split safely.');
+          else if (v === 90.1) return fail('This program has absolute arc centres (G90.1), so it can\'t be split safely.');
           else if (v === 41 || v === 42) return fail('This program uses cutter compensation (G41/G42), so it can\'t be split safely.');
         }
         if (units === 3) return fail('This program mixes inches and millimetres, so it can\'t be split safely.');
         if (Object.keys(wcs).length > 1) return fail('This program uses more than one workspace, so it can\'t be split safely.');
-        if (m6) steps.push({ t: 'm6', line: raw, tool: st.tool });
+        // The T may stand on a line of its own, in a part this tile leaves out: said again here.
+        if (m6) steps.push({ t: 'm6', line: raw, tool: st.tool, pick: next && !ws.some(function (q) { return q.l === 'T'; }) ? 'T' + next : null, modes: Object.assign({}, modes) });
+        noteModes(modes, c);
 
         var moves = has.X !== undefined || has.Y !== undefined || has.Z !== undefined;
+        // An unknown code may give the axis words another meaning.
+        var odd = moves ? gs.filter(function (q) { return PLAIN.indexOf(q) < 0 && !isCycle(q) && !(q >= 54 && q < 60); }) : [];
+        if (odd.length) return fail('This program uses G' + odd[0] + ', so it can\'t be split safely.');
         if (special) {
           // A move in machine coordinates (G53), or home (G28/G30): kept as it is.
           if (!m6) steps.push({ t: 'special', line: raw, xy: has.X !== undefined || has.Y !== undefined });
@@ -204,9 +239,10 @@
         if (!st.abs) return fail('This program uses relative moves (G91), so it can\'t be split safely.');
         if (m6) return fail('A tool change on the same line as a move can\'t be split safely.');
 
-        // What is left on the line besides the move: spindle, coolant, modes.
-        var rest = c.replace(/([A-Z])\s*([+-]?(?:\d+\.?\d*|\.\d+))/g, function (all, l, n) {
+        // What is left on the line besides the move: spindle, coolant, modes. A stop or the end comes after the move.
+        var after = '', rest = c.replace(/([A-Z])\s*([+-]?(?:\d+\.?\d*|\.\d+))/g, function (all, l, n) {
           if ('XYZIJKRFPQLN'.indexOf(l) >= 0) return '';
+          if (l === 'M' && [0, 1, 2, 30, 60].indexOf(parseFloat(n)) >= 0) { after = 'M' + n; return ''; }
           if (l === 'G') { var gv = parseFloat(n); if (gv === 0 || gv === 1 || gv === 2 || gv === 3 || gv === 80 || isCycle(gv)) return ''; }
           return l + n;
         }).replace(/\s+/g, ' ').trim();
@@ -220,12 +256,17 @@
           if (has.Q !== undefined) st.cq = has.Q;
           if (has.P !== undefined) st.cp = has.P;
           to.z = from.z;
+          if (st.cz === null) return fail('This program has a drilling cycle without a depth.');
           step = { t: 'cycle', g: st.motion, at: { x: to.x, y: to.y }, cz: st.cz, cr: st.cr, cq: st.cq, cp: st.cp, ret: st.ret, f: st.f, rest: rest, z0: from.z };
           if (to.x !== null && to.y !== null) {
-            widen(to);
+            widen(to); widen1(to);
+            // Drilling far above Z0 to end just below it is the sign of a zero on the spoilboard too.
+            if (st.cr > 3 / (units === 1 ? 25.4 : 1)) { high += st.cr; below += Math.max(0, -st.cz); }
             if (tools.indexOf(st.tool) < 0) tools.push(st.tool);
             if (st.cz !== null) minZ = Math.min(minZ, st.cz);
             strokes.push([to]); pen = null;
+            step.cut = lastTool = st.tool;
+            feed('plunge', st.f);
           }
           to.z = st.ret === 99 && st.cr !== null ? st.cr : from.z;
         } else if (st.motion === 2 || st.motion === 3) {
@@ -233,39 +274,66 @@
           if (st.plane === 17) {
             var arc = arcOf(from, to, has, st.motion === 2);
             if (!arc) return fail('This program has an arc that can\'t be read.');
-            step = { t: 'arc', g: st.motion, from: from, to: to, arc: arc, r: has.R !== undefined && has.I === undefined && has.J === undefined ? has.R : null, f: st.f, rest: rest };
+            step = { t: 'arc', g: st.motion, from: from, to: to, arc: arc, f: st.f, rest: rest };
           } else {
             // An arc standing up (XZ or YZ, a lead-in): cut as short straight moves.
-            var pl = planeArc(from, to, has, st.plane, st.motion === 2);
+            var pl = planeArc(from, to, has, st.plane, st.motion === 2, 0.005 / (units === 1 ? 25.4 : 1));
             if (!pl) return fail('This program has an arc that can\'t be read.');
             step = { t: 'arc3', g: 1, from: from, to: to, pts: pl, f: st.f, rest: rest };
           }
         } else {
           step = { t: 'move', g: st.motion, from: from, to: to, f: st.f, rest: rest };
         }
+        step.tool = st.tool; step.after = after;
         steps.push(step);
+        // The lowest the move goes: a standing arc can dip between its ends.
+        var ends = to.z === null ? null : Math.min(from.z === null ? to.z : from.z, to.z), dip = ends;
+        if (step.t === 'arc3') { step.pts.forEach(function (q) { dip = Math.min(dip, q.z); }); minZ = Math.min(minZ, dip); }
         if (to.z !== null) { minZ = Math.min(minZ, step.t === 'cycle' ? minZ : to.z); maxZ = Math.max(maxZ, to.z); }
         if (step.t === 'move' && step.g === 0 && to.z !== null && has.Z !== undefined) rapidLow = Math.min(rapidLow, to.z);
-        if (step.t === 'move' && step.g === 1 && has.Z !== undefined && has.X === undefined && has.Y === undefined && from.z !== null && to.z < from.z && plungeF === null) plungeF = st.f;
+        if (step.t === 'move' && step.g === 1 && has.Z !== undefined && has.X === undefined && has.Y === undefined && from.z !== null && to.z < from.z && to.z < -EPS) {
+          feed('plunge', st.f); if (plungeF === null) plungeF = st.f;
+        }
         // What is cut: feed moves at or below the top (Z0). Above it they are travel.
-        var cutting = step.t !== 'cycle' && step.g !== 0 && to.z !== null && Math.min(from.z === null ? to.z : from.z, to.z) <= EPS;
+        var cutting = step.t !== 'cycle' && step.g !== 0 && to.z !== null && dip <= EPS;
         if (cutting && to.x !== null && to.y !== null) {
           if (tools.indexOf(st.tool) < 0) tools.push(st.tool);
-          if (step.t === 'move' && (has.X !== undefined || has.Y !== undefined)) cutF = st.f;
-          var pts = step.t === 'arc' ? arcPoints(step.arc, from, to, 2) : step.t === 'arc3' ? step.pts : [to];
-          if (from.x !== null && from.y !== null) { widen(from); if (!pen || pen.x !== from.x || pen.y !== from.y) strokes.push([from]); }
+          if (step.t === 'move' && (has.X !== undefined || has.Y !== undefined)) { cutF = st.f; feed('cut', st.f); }
+          var pts = step.t === 'arc' ? arcPoints(step.arc, from, to, 2 / (units === 1 ? 25.4 : 1)) : step.t === 'arc3' ? step.pts : [to];
+          var box = step.t === 'arc' ? pts.concat(arcEnds(step.arc)) : pts;
+          if (from.x !== null && from.y !== null) { box = box.concat([from]); if (!pen || pen.x !== from.x || pen.y !== from.y) strokes.push([from]); }
           else if (!pen) strokes.push([]);
-          pts.forEach(function (p) { widen(p); strokes[strokes.length - 1].push({ x: p.x, y: p.y }); });
+          pts.forEach(function (p) { strokes[strokes.length - 1].push({ x: p.x, y: p.y }); });
+          box.forEach(widen);
+          if (ends <= EPS) (step.t === 'arc' ? arcPoints(step.arc, from, to, 2).concat([from]) : step.t === 'arc3' ? planeArc(from, to, has, st.plane, st.motion === 2, 0.005).concat([from]) : box).forEach(widen1);
+          step.cut = lastTool = st.tool;
+          step.lo = { x: Infinity, y: Infinity }; step.hi = { x: -Infinity, y: -Infinity };
+          box.forEach(function (p) {
+            step.lo.x = Math.min(step.lo.x, p.x); step.lo.y = Math.min(step.lo.y, p.y);
+            step.hi.x = Math.max(step.hi.x, p.x); step.hi.y = Math.max(step.hi.y, p.y);
+          });
           pen = to;
         } else pen = null;
+        if (step.t !== 'cycle' && from.z !== null && to.z !== null) {
+          if (Math.abs(to.z - from.z) > EPS) sinking = to.z < from.z;
+          if (step.g !== 0 && from.x !== null && from.y !== null) {
+            var run = step.t === 'arc' ? Math.abs(step.arc.r * step.arc.sw) : Math.hypot(to.x - from.x, to.y - from.y);
+            if (dip <= EPS) below += run;
+            // After a lift it is travel (G1 used for rapids); after going down it is a cut.
+            else if (sinking && Math.min(from.z, to.z) > 0.5 / (units === 1 ? 25.4 : 1)) high += run;
+          }
+        }
         pos = { x: to.x, y: to.y, z: to.z };
       }
       if (!(bx1 >= bx0)) return fail('This program has no cutting moves.');
       if (!(minZ < 0)) return fail('Set Z0 on top of the material: this program never cuts below Z0.');
       var inches = units === 1;
+      // Z0 may be on the spoilboard: a good part of the cutting is well above Z0, and nothing goes more than
+      // 1.5 mm below it (through cuts dip less; a program cutting deeper has Z0 on top). Asked, not refused.
+      var lowZero = minZ >= -1.5 / (inches ? 25.4 : 1) && high > 0.25 * (high + below);
       var clearZ = maxZ > 0 ? maxZ : (inches ? 0.2 : 5);
       return {
-        steps: steps, inches: inches, u: inches ? 25.4 : 1, tools: tools,
+        steps: steps, inches: inches, u: inches ? 25.4 : 1, tools: tools, lastTool: lastTool, feeds: feeds, lowZero: lowZero, v1: v1,
         x0: bx0, x1: bx1, y0: by0, y1: by1, minZ: minZ, clearZ: clearZ,
         rapidLow: rapidLow < clearZ && rapidLow >= 0 ? rapidLow : clearZ,
         plungeF: plungeF || cutF || (inches ? 10 : 250), cutF: cutF || plungeF || (inches ? 40 : 1000),
@@ -287,11 +355,21 @@
       return { cx: cx, cy: cy, r: r, t0: t0, sw: sw };
     }
 
+    /** Where an XY arc reaches furthest along X and Y (the quarter points it passes). */
+    function arcEnds(arc) {
+      var out = [], lo = Math.min(arc.t0, arc.t0 + arc.sw), hi = Math.max(arc.t0, arc.t0 + arc.sw);
+      for (var q = Math.ceil(lo / (Math.PI / 2)); q * Math.PI / 2 <= hi; q++) {
+        out.push({ x: arc.cx + arc.r * Math.cos(q * Math.PI / 2), y: arc.cy + arc.r * Math.sin(q * Math.PI / 2) });
+      }
+      return out;
+    }
+
     /**
      * Points along an arc in the XZ (G18) or YZ (G19) plane. The plane's two axes
      * in the standard order (G18: Z then X, G19: Y then Z) keep G2 clockwise.
+     * No further from it than tol (program units).
      */
-    function planeArc(a, b, has, plane, cw) {
+    function planeArc(a, b, has, plane, cw, tol) {
       var u = plane === 18 ? 'z' : 'y', v = plane === 18 ? 'x' : 'z', w = plane === 18 ? 'y' : 'x';
       var ou = plane === 18 ? 'K' : 'J', ov = plane === 18 ? 'I' : 'K';
       var A = { x: a[u], y: a[v] }, B = { x: b[u], y: b[v] }, h = {};
@@ -299,7 +377,7 @@
       else { h.I = has[ou] || 0; h.J = has[ov] || 0; }
       var arc = arcOf(A, B, h, cw);
       if (!arc) return null;
-      return arcPoints(arc, { x: A.x, y: A.y, z: a[w] }, { x: B.x, y: B.y, z: b[w] }, 0.005).map(function (p) {
+      return arcPoints(arc, { x: A.x, y: A.y, z: a[w] }, { x: B.x, y: B.y, z: b[w] }, tol).map(function (p) {
         var q = {}; q[u] = p.x; q[v] = p.y; q[w] = p.z; return q;
       });
     }
@@ -320,12 +398,40 @@
 
     // ---------------------------------------------------------------- planning
 
+    /** Whether a step cuts (at or below Z0) in the part of it that lies in the tile. */
+    function cutsIn(st, tile, a, u) {
+      if (st.cut === undefined) return false;
+      if (st.t === 'cycle') return st.at[a] >= tile.own[0] && st.at[a] < tile.own[1];
+      if (st.hi[a] < tile.from - EPS || st.lo[a] > tile.to + EPS) return false;
+      var pts = st.t === 'arc' ? arcPoints(st.arc, st.from, st.to, 0.005 / u) : st.t === 'arc3' ? st.pts : [st.to], p = st.from;
+      for (var i = 0; i < pts.length; i++) {
+        var q = pts[i], d = p[a] === null ? 0 : q[a] - p[a], t0 = 0, t1 = 1;
+        if (Math.abs(d) < EPS) { if (q[a] < tile.from - EPS || q[a] > tile.to + EPS) { p = q; continue; } }
+        else {
+          var ta = (tile.from - p[a]) / d, tb = (tile.to - p[a]) / d;
+          t0 = Math.max(0, Math.min(ta, tb)); t1 = Math.min(1, Math.max(ta, tb));
+        }
+        if (t1 - t0 >= 1e-9) {
+          var z0 = p.z === null ? q.z : p.z;
+          // Straight down or up counts where it ends, as in tileProgram.
+          var still = p.x !== null && p.y !== null && Math.abs(q.x - p.x) < EPS && Math.abs(q.y - p.y) < EPS;
+          if (still || p.x === null || p.y === null ? q.z <= EPS : Math.min(z0 + (q.z - z0) * t0, z0 + (q.z - z0) * t1) <= EPS) return true;
+        }
+        p = q;
+      }
+      return false;
+    }
+
     /**
      * Where the tiles go. o (millimetres): axis 'x' | 'y', longest, overlap,
-     * margin, hole, toolDia (the widest bit), lastDia (the bit that drills the
-     * holes), mode 'pins' | 'probe', thickness. All results in program units.
+     * margin, hole, toolDia (the widest bit), dias (each tool's size, by its
+     * number; lastDia for one that isn't there), mode 'pins' | 'probe' | 'bit',
+     * thickness, pinDepth (pins: how far into the spoilboard). All results in
+     * program units. Each tile: bit, the tool that drills its locator holes,
+     * dia, its size, and hole, the size of the holes. size writes a length in
+     * the user's units, for the errors.
      */
-    function plan(prog, o) {
+    function plan(prog, o, size) {
       var u = prog.u, a = o.axis === 'y' ? 'y' : 'x', b = a === 'x' ? 'y' : 'x';
       var lo = a === 'x' ? prog.x0 : prog.y0, hi = a === 'x' ? prog.x1 : prog.y1;
       var olo = a === 'x' ? prog.y0 : prog.x0, ohi = a === 'x' ? prog.y1 : prog.x1;
@@ -333,22 +439,21 @@
       if (longest <= ov * 2) return { error: 'The tiles must be longer than twice the overlap.' };
       var n = span <= longest ? 1 : Math.ceil((span - ov) / (longest - ov));
       var len = n === 1 ? span : (span - ov) / n + ov, step = len - ov;
-      var m = o.margin / u, hole = o.hole / u;
-      if (o.hole < o.lastDia - 1e-6) return { error: 'The holes must be at least as wide as the bit that drills them (' + o.lastDia + ' mm).' };
-      if (o.margin < o.hole + 6) return { error: 'The waste margin must be at least the hole size plus 6 mm.' };
+      var m = o.margin / u;
       var front = olo - r - m / 2, back = ohi + r + m / 2;
-      var tiles = [];
+      var tiles = [], holeAt = function (k) { return lo + (k + 1) * step + ov / 2; };
       for (var k = 0; k < n; k++) {
         var s = lo + k * step, e = s + len;
         tiles.push({
           k: k, from: k === 0 ? -Infinity : s, to: k === n - 1 ? Infinity : e, start: s, end: e,
-          // A drilling point belongs to one tile only: the middle of the overlap divides them.
-          own: [k === 0 ? -Infinity : s + ov / 2, k === n - 1 ? Infinity : e - ov / 2],
+          // A drilling point belongs to one tile only: the middle of the overlap divides them. Both sides take
+          // the very same number, or rounding leaves a point there to neither.
+          own: [k === 0 ? -Infinity : holeAt(k - 1), k === n - 1 ? Infinity : holeAt(k)],
           shift: k * step
         });
       }
-      var holeAt = function (k) { return lo + (k + 1) * step + ov / 2; };
       var mk = function (along, across) { var p = {}; p[a] = along; p[b] = across; return p; };
+      var widest = 0, error = '', mm = size || function (v) { return parseFloat(v.toFixed(3)) + ' mm'; };
       tiles.forEach(function (t) {
         t.holes = [];
         if (t.k < n - 1) t.holes.push(mk(holeAt(t.k), front), mk(holeAt(t.k), back));
@@ -356,11 +461,27 @@
         if (t.k === 0 && o.mode === 'pins' && n > 1) t.holes.push(mk(lo + ov / 2, front), mk(lo + ov / 2, back));
         // The holes this tile is located from, as drilled (program coordinates).
         t.from_holes = t.k > 0 ? [mk(holeAt(t.k - 1), front), mk(holeAt(t.k - 1), back)] : [];
+        // The tool of the tile's last cut drills its holes (with no cut, the last tool that cuts at all).
+        t.bit = prog.lastTool;
+        for (var i = prog.steps.length - 1; i >= 0; i--) if (cutsIn(prog.steps[i], t, a, u)) { t.bit = prog.steps[i].cut; break; }
+        var dia = (o.dias && o.dias[t.bit]) || o.lastDia;
+        // Bit in the hole: the holes are plunged, the bit's own size, so it goes back into them.
+        // Else the size asked for; one that only misses the bit's by a rounding is the bit's.
+        var hole = o.mode === 'bit' || Math.abs(o.hole - dia) < 0.05 ? dia : o.hole;
+        t.dia = dia / u; t.hole = hole / u;
+        if (!t.holes.length) return;
+        widest = Math.max(widest, hole);
+        if (error) return;
+        if (o.mode === 'bit' && dia < 3 - 1e-6) error = 'The bit that drills the holes (' + mm(dia) + ') is too thin to find them by hand. Use a bit of ' + mm(3) + ' or more, or another locator.';
+        else if (hole < dia - 1e-6) error = 'The holes must be at least as wide as the bit that drills them (' + mm(dia) + ').';
+        else if (o.margin < hole + 6) error = o.mode === 'bit' ? 'The waste margin must be at least the bit\'s size (' + mm(dia) + ') plus ' + mm(6) + '.' : 'The waste margin must be at least the hole size plus ' + mm(6) + '.';
       });
-      var depth = o.mode === 'pins' ? -(o.thickness + 3) / u : -Math.min(6, o.thickness) / u;
+      if (error) return { error: error, n: n, tiles: tiles };
+      // Tilings started before Pin depth existed kept 3 mm.
+      var depth = o.mode === 'pins' ? -(o.thickness + (o.pinDepth > 0 ? o.pinDepth : 3)) / u : -Math.min(6, o.thickness) / u;
       return {
         axis: a, other: b, n: n, len: len, step: step, overlap: ov, lo: lo, hi: hi, front: front, back: back,
-        hole: hole, depth: depth, tiles: tiles, bitDia: o.lastDia / u, reach: (len + 2 * r) * u, across: (back - front + hole) * u
+        depth: depth, tiles: tiles, reach: (len + 2 * r) * u, across: (back - front) * u + widest
       };
     }
 
@@ -385,6 +506,12 @@
 
     // ---------------------------------------------------------------- G-code
 
+    /** The feeds a tool cuts with itself. Without a plunge of its own to go by, it goes down slowly. */
+    function feedsOf(prog, tool) {
+      var t = prog.feeds[tool] || {}, slow = prog.inches ? 10 : 250, cut = t.cut || t.plunge || prog.cutF;
+      return { cut: cut, plunge: t.plunge || Math.min(cut, slow) };
+    }
+
     function num(v, inches) { var s = v.toFixed(inches ? 5 : 4).replace(/\.?0+$/, ''); return s === '-0' ? '0' : s; }
 
     /**
@@ -392,33 +519,54 @@
      * the tile lift out at its edge and come back in where they re-enter.
      */
     function tileProgram(prog, pl, k, T, name) {
+      // Once to count the cuts of the bit that drills the holes, once more with the holes after the last of them.
+      var n = pl.tiles[k].holes.length ? write(prog, pl, k, T, name, -1).cuts : 0;
+      return write(prog, pl, k, T, name, n).text;
+    }
+
+    function write(prog, pl, k, T, name, holesAfter) {
       var tile = pl.tiles[k], a = pl.axis, I = prog.inches, f = function (v) { return num(v, I); };
-      var segs = [{ lines: [], cut: false, first: true }], seg = segs[0], act = null, lastCut = null;
+      var segs = [{ lines: [], cut: false, first: true }], seg = segs[0], act = null, cuts = 0, drilled = false;
+      // The part with the program's last cut, and the feeds and number of the tool that is in.
+      var end = 0, tool = null, own = feedsOf(prog, null);
       var up = prog.clearZ, low = Math.max(prog.rapidLow, 0);
       var emit = function (s) { seg.lines.push(s); };
       var xy = function (p) { var w = apply(T, p); return 'X' + f(w.x) + ' Y' + f(w.y); };
       var inside = function (p) { return p[a] >= tile.from - EPS && p[a] <= tile.to + EPS; };
       var near = function (p, q) { return p && q && p.x !== null && q.x !== null && Math.abs(p.x - q.x) < EPS && Math.abs(p.y - q.y) < EPS; };
       var lerp = function (p, q, t) { return { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t, z: p.z === null || q.z === null ? q.z : p.z + (q.z - p.z) * t }; };
-      var cutAt = function () { lastCut = { seg: segs.length - 1, at: seg.lines.length }; seg.cut = true; };
+      // The locator holes, drilled right after the last cut, with the bit that made it.
+      var cutAt = function () {
+        seg.cut = true;
+        if (tool !== tile.bit || ++cuts !== holesAfter) return;
+        holeLines(prog, pl, tile, T).forEach(emit);
+        var h = tile.holes[tile.holes.length - 1];
+        act = { x: h.x, y: h.y, z: up }; drilled = true;
+      };
 
       /** Gets to p from wherever the last line left the machine: up, across, down. */
       function reach(p, g) {
         if (near(act, p) && act.z !== null && p.z !== null && Math.abs(act.z - p.z) < EPS) return;
         if (near(act, p) && (p.z === null || act.z === null)) return;
+        if (near(act, p) && p.z > act.z) { emit('G0 Z' + f(p.z)); act.z = p.z; return; }
         if (!near(act, p)) {
           if (!act || act.z === null || act.z < up - EPS) emit('G0 Z' + f(up));
           emit('G0 ' + xy(p));
           act = { x: p.x, y: p.y, z: act && act.z !== null && act.z > up ? act.z : up };
         }
         if (p.z === null || p.z >= act.z - EPS) return;
-        if (g === 0) emit('G0 Z' + f(p.z));
+        if (g === 0 && p.z > EPS) emit('G0 Z' + f(p.z));
         else {
           var zr = Math.max(p.z, low);
           if (zr < act.z - EPS) emit('G0 Z' + f(zr));
-          if (p.z < zr - EPS) emit('G1 Z' + f(p.z) + ' F' + f(prog.plungeF));
+          if (p.z < zr - EPS) emit('G1 Z' + f(p.z) + ' F' + f(own.plunge));
         }
         act.z = p.z;
+      }
+
+      /** Out of the tile: lift now, the path may never come back. */
+      function leave(g) {
+        if (act.z !== null && act.z < up - EPS && (g || act.z <= EPS)) { emit('G0 Z' + f(up)); act.z = up; }
       }
 
       /** A straight move from p to q, the part of it inside the tile. */
@@ -427,10 +575,15 @@
         if (p.x === null || p.y === null || (Math.abs(p.x - q.x) < EPS && Math.abs(p.y - q.y) < EPS)) {
           // No sideways travel: a plunge, a lift, or a move from an unknown spot.
           if (!inside(q)) return;
-          if (p.x === null || p.y === null) { emit('G' + g + ' ' + xy(q) + (q.z !== null ? ' Z' + f(q.z) : '') + (g ? ' F' + f(fv) : '')); act = { x: q.x, y: q.y, z: q.z }; return; }
-          if (!near(act, q)) return;
+          if (p.x === null || p.y === null) { reach(q, g); if (g && q.z !== null && q.z <= EPS) cutAt(); return; }
+          if (!near(act, q)) {
+            // The machine is elsewhere (a tool change, or a part left out): go to the spot before feeding there.
+            // A lift out of the material has nothing to lift there.
+            if (!g || (q.z !== null && q.z > EPS && p.z !== null && q.z > p.z)) return;
+            reach(p, p.z !== null && p.z > EPS ? 0 : 1);
+          }
           if (q.z === null || (act.z !== null && Math.abs(act.z - q.z) < EPS)) return;
-          emit('G' + g + ' Z' + f(q.z) + (g ? ' F' + f(fv) : ''));
+          emit('G' + g + ' Z' + f(q.z) + (g ? ' F' + f(fv || own.plunge) : ''));
           act.z = q.z;
           if (g && q.z <= EPS) cutAt();
           return;
@@ -440,18 +593,33 @@
         else {
           var ta = (tile.from - p[a]) / d, tb = (tile.to - p[a]) / d;
           t0 = Math.max(0, Math.min(ta, tb)); t1 = Math.min(1, Math.max(ta, tb));
-          if (t1 - t0 < 1e-9) return;
+          // From the very edge outwards: nothing to cut, but the bit leaves here.
+          if (t1 - t0 < 1e-9) { if (near(act, p)) leave(g); return; }
         }
         var s = t0 > 0 ? lerp(p, q, t0) : p, e = t1 < 1 ? lerp(p, q, t1) : q;
+        // A rapid from a spot the machine isn't at: straight to its end, or not at all when that is outside the tile.
+        if (!g && act && !near(act, s)) { if (t1 === 1) reach(e, 0); return; }
         reach(s, g);
-        emit('G' + g + ' ' + xy(e) + (e.z !== null && (act.z === null || Math.abs(e.z - act.z) > EPS) ? ' Z' + f(e.z) : '') + (g ? ' F' + f(fv) : ''));
+        var zs = act.z;
+        emit('G' + g + ' ' + xy(e) + (e.z !== null && (act.z === null || Math.abs(e.z - act.z) > EPS) ? ' Z' + f(e.z) : '') + (g ? ' F' + f(fv || own.cut) : ''));
         act = { x: e.x, y: e.y, z: e.z !== null ? e.z : act.z };
-        if (g && act.z !== null && act.z <= EPS) cutAt();
+        if (g && act.z !== null && Math.min(zs === null ? act.z : zs, act.z) <= EPS) cutAt();
+        if (t1 < 1) leave(g);
       }
 
       prog.steps.forEach(function (st) {
+        if (st.tool !== undefined && st.tool !== tool) { tool = st.tool; own = feedsOf(prog, tool); }
+        if (st.cut !== undefined) end = segs.length - 1;
+        step(st);
+        if (st.after) emit(st.after);
+      });
+
+      function step(st) {
         if (st.t === 'text') { emit(st.line); return; }
-        if (st.t === 'm6') { seg = { lines: [st.line], cut: false }; segs.push(seg); return; }
+        if (st.t === 'm6') {
+          // The changer leaves the machine somewhere else.
+          seg = { lines: st.pick ? [st.pick, st.line] : [st.line], cut: false, modes: st.modes }; seg.head = seg.lines.length; segs.push(seg); act = null; return;
+        }
         if (st.t === 'special') {
           emit(st.line);
           if (st.xy) act = null; else if (act) act.z = Infinity;
@@ -464,14 +632,13 @@
           if (all) {
             reach(st.from, 1);
             var e = st.to, w = 'G' + st.g + ' ' + xy(e) + (e.z !== null && Math.abs((act.z === null ? e.z : act.z) - e.z) > EPS ? ' Z' + f(e.z) : '');
-            if (st.r !== null) w += ' R' + f(st.r);
-            else {
-              var ix = st.arc.cx - st.from.x, iy = st.arc.cy - st.from.y;
-              w += ' I' + f(T.c * ix - T.s * iy) + ' J' + f(T.s * ix + T.c * iy);
-            }
-            emit(w + ' F' + f(st.f));
+            // Always from the centre: a half circle given by its radius can miss it by a rounding, an error in Grbl.
+            var ix = st.arc.cx - st.from.x, iy = st.arc.cy - st.from.y;
+            w += ' I' + f(T.c * ix - T.s * iy) + ' J' + f(T.s * ix + T.c * iy);
+            emit(w + ' F' + f(st.f || own.cut));
+            var za = act.z;
             act = { x: e.x, y: e.y, z: e.z !== null ? e.z : act.z };
-            if (act.z !== null && act.z <= EPS) cutAt();
+            if (act.z !== null && Math.min(za === null ? act.z : za, act.z) <= EPS) cutAt();
             return;
           }
           var prev = st.from;
@@ -487,58 +654,111 @@
           var p = st.at;
           if (p.x === null || p.y === null || !(p[a] >= tile.own[0] && p[a] < tile.own[1])) return;
           if (!act || act.z === null || act.z < up - EPS) { emit('G0 Z' + f(up)); act = act ? { x: act.x, y: act.y, z: up } : null; }
-          var c = 'G' + st.ret + ' G' + st.g + ' ' + xy(p) + ' Z' + f(st.cz) + ' R' + f(st.cr);
+          var c = 'G' + st.ret + ' G' + st.g + ' ' + xy(p) + ' Z' + f(st.cz) + ' R' + f(st.cr === null ? low : st.cr);
           if (st.cq !== null && (st.g === 73 || st.g === 83)) c += ' Q' + f(st.cq);
           if (st.cp !== null && (st.g === 82 || st.g === 86 || st.g === 89)) c += ' P' + num(st.cp, false);
-          emit(c + ' F' + f(st.f));
+          emit(c + ' F' + f(st.f || own.plunge));
           emit('G80');
-          act = { x: p.x, y: p.y, z: st.ret === 99 ? st.cr : up };
+          act = { x: p.x, y: p.y, z: st.ret === 99 && st.cr !== null ? st.cr : up };
           cutAt();
         }
-      });
-
-      // The locator holes, drilled right after the last cut, with the bit that made it.
-      if (tile.holes.length) {
-        var at = lastCut || { seg: segs.length - 1, at: seg.lines.length };
-        var holes = holeLines(prog, pl, tile.holes, T);
-        Array.prototype.splice.apply(segs[at.seg].lines, [at.at, 0].concat(holes));
-        segs[at.seg].cut = true;
       }
 
-      var out = ['(Tiling: tile ' + (k + 1) + ' of ' + pl.n + ', ' + String(name).replace(/[()]/g, '') + ')'];
-      segs.forEach(function (s) {
-        if (s.first || s.cut) { for (var i = 0; i < s.lines.length; i++) out.push(s.lines[i]); return; }
-        // A tool this tile doesn't use is not changed to; the program's end stays.
-        s.lines.forEach(function (l) { if (/(^|[^0-9.])M0?(2|5|9|30)(?![0-9])/.test(splitLine(l).code)) out.push(l); });
-      });
-      return out.join('\n');
-    }
+      // No cut in this tile: the holes go into the part with the program's last cut, while its spindle runs.
+      if (tile.holes.length && !drilled && holesAfter >= 0) {
+        var lines = segs[end].lines;
+        Array.prototype.splice.apply(lines, [beforeEnd(lines), 0].concat(holeLines(prog, pl, tile, T)));
+        segs[end].cut = true;
+      }
 
-    /** Bores each hole: a helix down when it is wider than the bit, else a plunge. */
-    function holeLines(prog, pl, holes, T) {
-      var I = prog.inches, f = function (v) { return num(v, I); }, out = ['(Locator holes)'];
-      var dia = pl.bitDia || 0, rr = (pl.hole - dia) / 2, up = prog.clearZ, low = Math.max(prog.rapidLow, 0);
-      var pitch = Math.max(0.2 / prog.u, Math.min(1 / prog.u, dia / 4 || 1 / prog.u));
-      var place = function (p) { var w = apply(T, p); return 'X' + f(w.x) + ' Y' + f(w.y); };
-      out.push('G90 G17', 'G0 Z' + f(up));
-      holes.forEach(function (h) {
-        if (rr < 0.05 / prog.u) {
-          out.push('G0 ' + place(h), 'G0 Z' + f(low), 'G1 Z' + f(pl.depth) + ' F' + f(prog.plungeF), 'G0 Z' + f(up));
+      // Plain characters only, and short: controllers act on ! ? ~ even in a comment, and Grbl takes 79 a line.
+      var out = ['(Tiling: tile ' + (k + 1) + ' of ' + pl.n + ', ' + plainName(name) + ')'];
+      var now = {}, put = function (l) { out.push(l); noteModes(now, splitLine(l).code); };
+      segs.forEach(function (s) {
+        if (s.first || s.cut) {
+          var lost = s.first ? { before: [], after: [] } : missing(s, now);
+          lost.before.forEach(put);
+          s.lines.forEach(function (l, i) { put(l); if (i === s.head - 1) lost.after.forEach(put); });
           return;
         }
-        var s = { x: h.x + rr, y: h.y }, w = apply(T, { x: -rr, y: 0 }), ix = w.x - T.tx, iy = w.y - T.ty;
-        out.push('G0 ' + place(s), 'G0 Z' + f(low), 'G1 Z0 F' + f(prog.plungeF));
+        // A tool this tile doesn't use is not changed to; what stops the spindle, the coolant or the program stays.
+        s.lines.forEach(function (l) {
+          var stops = words(splitLine(l).code).filter(function (w) { return w.l === 'M' && [2, 5, 9, 30].indexOf(w.v) >= 0; });
+          if (stops.length) put(stops.map(function (w) { return w.t; }).join(' '));
+        });
+      });
+      return { text: out.join('\n'), cuts: cuts };
+    }
+
+    /** What a part counts on that was set in a part this tile leaves out: before its tool change, and after it. */
+    function missing(s, now) {
+      var before = [], after = [], own = {};
+      ['units', 'wcs', 'abs', 'plane', 'per'].forEach(function (k) { if (s.modes[k] !== undefined && s.modes[k] !== now[k]) before.push(s.modes[k]); });
+      // Up to where its own spindle starts.
+      for (var i = 0; i < s.lines.length && !(own.spin < 5); i++) noteModes(own, splitLine(s.lines[i]).code);
+      var starts = own.spin < 5, runs = s.modes.spin < 5 && s.modes.spin !== now.spin && !starts;
+      if (s.modes.s !== now.s && (runs || starts) && s.modes.s && !own.s) after.push(s.modes.s);
+      if (runs) after.push('M' + s.modes.spin);
+      if (!s.lines.some(function (l) { return /M0?[78](?![0-9])/.test(splitLine(l).code); })) {
+        ['mist', 'flood'].forEach(function (k) { if (s.modes[k] && s.modes[k] !== now[k]) after.push(s.modes[k]); });
+      }
+      return { before: before.length ? [before.join(' ')] : [], after: after.length ? [after.join(' ')] : [] };
+    }
+
+    function plainName(name) { return String(name).replace(/[^\x20-\x7e]|[()!?~%;]/g, '').slice(0, 45); }
+
+    /** The tile a program is, when it is one of a tiling of n tiles of the named program: 1 up; 0 for another tiling's, null for no tile. */
+    function tileOf(text, n, name) {
+      var m = text.match(/^\(Tiling: tile (\d+) of (\d+), (.*)\)[ \r]*(\n|$)/);
+      return !m ? null : +m[2] === n && plainName(m[3]) === plainName(name) ? +m[1] : 0;
+    }
+
+    /** Where to add work to a part that cuts nothing: after its spindle starts, before it stops. */
+    function beforeEnd(lines) {
+      var on = 0, i;
+      for (i = 0; i < lines.length; i++) if (/(^|[^0-9.])M0?[34](?![0-9])/.test(splitLine(lines[i]).code)) on = i + 1;
+      for (i = on; i < lines.length; i++) if (/(^|[^0-9.])M0?(2|5|30)(?![0-9])/.test(splitLine(lines[i]).code)) return i;
+      return lines.length;
+    }
+
+    /** Bores each hole: helixes down, the inner ones first, when it is wider than the bit, else a plunge. */
+    function holeLines(prog, pl, tile, T) {
+      var I = prog.inches, f = function (v) { return num(v, I); }, out = ['(Locator holes)'], own = feedsOf(prog, tile.bit);
+      var dia = tile.dia, rr = (tile.hole - dia) / 2, up = prog.clearZ, low = Math.max(prog.rapidLow, 0);
+      var pitch = Math.max(0.2 / prog.u, Math.min(1 / prog.u, dia / 4 || 1 / prog.u));
+      var place = function (p) { var w = apply(T, p); return 'X' + f(w.x) + ' Y' + f(w.y); };
+      // Each ring clears less than the bit's width, so nothing is left standing in the middle.
+      var rings = Math.max(1, Math.ceil(rr / (0.45 * dia) - 1e-9));
+      out.push('G90 G17', 'G0 Z' + f(up));
+      tile.holes.forEach(function (h) {
         var z = 0;
-        while (z > pl.depth + EPS) {
-          z = Math.max(pl.depth, z - pitch);
-          out.push('G2 ' + place(s) + ' Z' + f(z) + ' I' + f(ix) + ' J' + f(iy) + ' F' + f(prog.cutF));
+        if (rr < 0.05 / prog.u) {
+          out.push('G0 ' + place(h), 'G0 Z' + f(low));
+          // Deep plunges in pecks of the bit's width, clearing the chips between them.
+          var peck = Math.max(dia, 3 / prog.u);
+          while (z > pl.depth + EPS) {
+            if (z < 0) out.push('G0 Z' + f(low), 'G1 Z' + f(z + 0.5 / prog.u) + ' F' + f(own.cut));
+            z = Math.max(pl.depth, z - peck);
+            out.push('G1 Z' + f(z) + ' F' + f(own.plunge));
+          }
+          out.push('G0 Z' + f(up));
+          return;
         }
-        out.push('G2 ' + place(s) + ' I' + f(ix) + ' J' + f(iy) + ' F' + f(prog.cutF), 'G1 ' + place(h) + ' F' + f(prog.cutF), 'G0 Z' + f(up));
+        for (var i = 1; i <= rings; i++) {
+          var ri = rr * i / rings, s = { x: h.x + ri, y: h.y }, w = apply(T, { x: -ri, y: 0 }), ix = w.x - T.tx, iy = w.y - T.ty;
+          out.push('G0 ' + place(s), 'G0 Z' + f(low), 'G1 Z0 F' + f(own.plunge));
+          z = 0;
+          while (z > pl.depth + EPS) {
+            z = Math.max(pl.depth, z - pitch);
+            out.push('G2 ' + place(s) + ' Z' + f(z) + ' I' + f(ix) + ' J' + f(iy) + ' F' + f(own.cut));
+          }
+          out.push('G2 ' + place(s) + ' I' + f(ix) + ' J' + f(iy) + ' F' + f(own.cut), 'G1 ' + place(h) + ' F' + f(own.cut), 'G0 Z' + f(up));
+        }
       });
       return out;
     }
 
-    return { readProgram: readProgram, plan: plan, slide: slide, located: located, apply: apply, tileProgram: tileProgram, num: num };
+    return { readProgram: readProgram, plan: plan, slide: slide, located: located, apply: apply, tileProgram: tileProgram, tileOf: tileOf, num: num };
   })();
   // ==== core end ====
 
@@ -563,13 +783,14 @@
   // ---------------------------------------------------------------- settings
 
   var cfg = {
-    axis: 'x', overlap: 25, longest: null, mode: 'probe', hole: 10, margin: 30, thickness: null, session: null
+    axis: 'x', overlap: 25, longest: null, mode: 'probe', hole: 10, margin: 30, thickness: null, thicknessOf: null, pinDepth: null, session: null
   };
   (function () {
     var s = savedConfig || {};
     if (s.axis === 'y') cfg.axis = 'y';
-    if (s.mode === 'pins') cfg.mode = 'pins';
-    ['overlap', 'longest', 'hole', 'margin', 'thickness'].forEach(function (k) { if (typeof s[k] === 'number' && s[k] > 0) cfg[k] = s[k]; });
+    if (s.mode === 'pins' || s.mode === 'bit') cfg.mode = s.mode;
+    ['overlap', 'longest', 'hole', 'margin', 'thickness', 'pinDepth'].forEach(function (k) { if (typeof s[k] === 'number' && s[k] > 0) cfg[k] = s[k]; });
+    if (typeof s.thicknessOf === 'string') cfg.thicknessOf = s.thicknessOf;
     if (s.session && typeof s.session === 'object') cfg.session = s.session;
   })();
   function save() {
@@ -585,24 +806,53 @@
   function len(mm) { return show(mm) + ' ' + unit; }
   function triple(s) { var a = String(s || '').split(',').map(Number); return { x: a[0] || 0, y: a[1] || 0, z: a[2] || 0 }; }
   function spindle() { return triple(ms.WPos); }
+  function spinning() { return !!ms.spindleActive || ms.spindleRpmTarget > 0 || ms.spindleRpmActual > 0; }
+  /** Why the machine can't be moved now. */
+  function busyWhy() {
+    if (!ms.connected) return 'The machine is not connected.';
+    if (/alarm/i.test((ms.status || '') + sender)) return 'The machine is in alarm. Clear it, then try again.';
+    if (/homing-required/i.test(sender)) return 'Home the machine first.';
+    return 'The machine is busy. Wait for it to stop.';
+  }
   function ready() { return !!ms.connected && ms.status === 'Idle' && !/running|tool|prob|homing|alarm|hold/i.test(sender); }
   function hash(text) { var h = 5381; for (var i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + ':' + text.length; }
 
+  function toolOf(t) {
+    return toolList.filter(function (x) { return x.toolId === t; })[0] || toolList.filter(function (x) { return x.toolId == null && x.toolNumber === t; })[0] || null;
+  }
   function diaOf(t) {
-    var hit = toolList.filter(function (x) { return x.toolId === t; })[0] || toolList.filter(function (x) { return x.toolId == null && x.toolNumber === t; })[0];
+    var hit = toolOf(t);
     return hit && hit.diameter > 0 ? hit.diameter : null;
   }
+  /** The bits the program cuts with: the widest, and each one's size by its number. */
   function bits() {
-    var known = prog.tools.map(diaOf), guessed = known.some(function (d) { return !d; });
-    var all = known.map(function (d) { return d || 6.35; });
-    return { widest: Math.max.apply(null, all.concat([0])), last: all[all.length - 1] || 6.35, guessed: guessed };
+    var sizes = {}, widest = 0;
+    prog.tools.forEach(function (t) { sizes[t] = diaOf(t) || 6.35; widest = Math.max(widest, sizes[t]); });
+    return { widest: widest, sizes: sizes, guessed: prog.tools.some(function (t) { return !diaOf(t); }) };
+  }
+  /** The tools that drill the locator holes: the one each tile ends with, each once. */
+  function drillBits(p) {
+    var out = [];
+    (p.tiles || []).forEach(function (t) { if (t.holes.length && out.indexOf(t.bit) < 0) out.push(t.bit); });
+    return out;
+  }
+  function bitName(t) { return 'the ' + show(dias.sizes[t] || 6.35, imperial ? 4 : 3) + ' ' + unit + ' bit' + (t ? ' (T' + t + ')' : ''); }
+  /** Why a bit can't drill the locator holes, or ''. */
+  function unfit(t) {
+    var type = String((toolOf(t) || {}).type || '').toLowerCase(), plunge = cfg.mode === 'bit' || cfg.hole - dias.sizes[t] < 0.1;
+    var why = type === 'v-bit' || type === 'chamfer' ? 'It is a ' + (type === 'v-bit' ? 'V-bit' : 'chamfer bit') + ', which can\'t drill a straight hole.'
+      : type === 'thread-mill' ? 'It is a thread mill, which can\'t drill a hole.'
+      : type === 'surfacing' && plunge ? 'It is a surfacing bit, which can\'t plunge straight down.'
+      : type === 'drill' && !plunge ? 'It is a drill, which can\'t widen a hole' + (dias.sizes[t] < LIMIT.hole[0] ? ', and the holes can\'t be under ' + len(LIMIT.hole[0]) + '.' : ': set Hole size to ' + show(dias.sizes[t], imperial ? 4 : 3) + ' ' + unit + '.') : '';
+    return why && 'The locator holes are drilled by the bit each tile ends with, here ' + bitName(t) + '. ' + why + (/set Hole size/.test(why) ? '' : ' End the program with a straight bit.');
   }
   function travel(axis) { var t = axis === 'y' ? ms.maxTravelY : ms.maxTravelX; return t > 0 ? t : null; }
   function longestMax() { var t = travel(cfg.axis); return t ? Math.max(100, Math.floor(t - dias.widest - 10)) : null; }
   function longest() { var m = longestMax(); return cfg.longest ? (m ? Math.min(cfg.longest, m) : cfg.longest) : (m || 600); }
   function thickness() { return cfg.thickness || Math.max(1, -prog.minZ * prog.u); }
+  function pinDepth() { return cfg.pinDepth || (imperial ? 9.525 : 10); }
   function opts() {
-    return { axis: cfg.axis, longest: longest(), overlap: cfg.overlap, margin: cfg.margin, hole: cfg.hole, toolDia: dias.widest, lastDia: dias.last, mode: cfg.mode, thickness: thickness() };
+    return { axis: cfg.axis, longest: longest(), overlap: cfg.overlap, margin: cfg.margin, hole: cfg.hole, toolDia: dias.widest, dias: dias.sizes, lastDia: 6.35, mode: cfg.mode, thickness: thickness(), pinDepth: pinDepth() };
   }
 
   // ----------------------------------------------------------------- machine
@@ -686,7 +936,7 @@
   function previewSvg(p, mark) {
     var u = prog.u, r = dias.widest / 2 / u, a = p.axis;
     var holes = [];
-    p.tiles.forEach(function (t) { t.holes.forEach(function (h) { holes.push(h); }); });
+    p.tiles.forEach(function (t) { t.holes.forEach(function (h) { holes.push({ x: h.x, y: h.y, r: t.hole / 2 }); }); });
     var m = cfg.margin / u;
     var box = a === 'x'
       ? { x0: prog.x0 - r, x1: prog.x1 + r, y0: p.front - m / 2, y1: p.back + m / 2 }
@@ -717,7 +967,7 @@
       o.push('<polyline fill="none" stroke="var(--color-text-primary)" stroke-width="1.2" stroke-linejoin="round" points="' + s.map(function (q) { return X(q.x).toFixed(1) + ',' + Y(q.y).toFixed(1); }).join(' ') + '"/>');
     });
     holes.forEach(function (h) {
-      o.push('<circle cx="' + X(h.x).toFixed(1) + '" cy="' + Y(h.y).toFixed(1) + '" r="' + Math.max(3.5, p.hole / 2 * k).toFixed(1) + '" fill="var(--color-surface)" stroke="var(--color-text-primary)" stroke-width="1.6"/>');
+      o.push('<circle cx="' + X(h.x).toFixed(1) + '" cy="' + Y(h.y).toFixed(1) + '" r="' + Math.max(3.5, h.r * k).toFixed(1) + '" fill="var(--color-surface)" stroke="var(--color-text-primary)" stroke-width="1.6"/>');
     });
     var t = travel(a), t2 = travel(a === 'x' ? 'y' : 'x');
     if (t) {
@@ -790,21 +1040,30 @@
       '<button type="button" tabindex="-1" data-up="' + id + '" aria-label="More ' + aria + '">+</button></div></div>';
   }
   // Steps in the user's own units.
-  var STEP = { overlap: [5, 6.35], longest: [10, 12.7], hole: [1, 1.5875], margin: [5, 6.35], thickness: [0.5, 0.79375] };
-  var LIMIT = { overlap: [5, 200], longest: [100, 5000], hole: [3, 40], margin: [10, 200], thickness: [1, 200] };
+  var STEP = { overlap: [5, 6.35], longest: [10, 12.7], hole: [1, 1.5875], margin: [5, 6.35], thickness: [0.5, 0.79375], pinDepth: [1, 1.5875] };
+  var LIMIT = { overlap: [5, 200], longest: [100, 5000], hole: [3, 40], margin: [10, 200], thickness: [1, 200], pinDepth: [1, 40] };
 
   function setup() {
-    var o = opts(), p = TL.plan(prog, o), fits = !p.error && p.n === 1;
+    var o = opts(), p = TL.plan(prog, o, function (v) { return show(v, 3) + ' ' + unit; }), drills = drillBits(p), fits = p.n === 1;
     pl = p;
     var t = travel(cfg.axis), t2 = travel(cfg.axis === 'x' ? 'y' : 'x'), u = prog.u;
     var size = (prog.x1 - prog.x0) * u + dias.widest, size2 = (prog.y1 - prog.y0) * u + dias.widest;
     var spanMm = cfg.axis === 'x' ? size : size2;
     var why = '', stop = false;
-    if (p.error) { why = p.error; stop = true; }
-    else if (fits) { why = 'The program already fits the machine along ' + cfg.axis.toUpperCase() + '. Nothing to split.'; stop = true; }
+    var no = drills.map(unfit).filter(Boolean)[0], deepest = -prog.minZ * u;
+    if (fits) { why = 'The program already fits the machine along ' + cfg.axis.toUpperCase() + '. Nothing to split.'; stop = true; }
+    else if (no) { why = no; stop = true; }
+    else if (p.error) { why = p.error; stop = true; }
     else if (t2 && p.across > t2) { why = 'The locator holes are ' + len(p.across) + ' apart across the board, more than the machine\'s ' + (cfg.axis === 'x' ? 'Y' : 'X') + ' travel (' + len(t2) + '). Use a smaller waste margin.'; stop = true; }
-    else if (dias.guessed) why = 'A bit\'s size is not in the tool library, so 6.35 mm was assumed for it.';
-    else if (!t) why = 'The machine travel is not known, so the tiles are ' + len(longest()) + ' long. Set the longest tile to suit the machine.';
+    else if (cfg.mode !== 'pins' && !cfg.thickness && deepest < 3) { why = 'The locator holes can\'t go deeper than the board, and Material thickness is only taken from the program\'s deepest cut. Measure the board and set it. If it is right, press Enter in its box.'; stop = true; }
+    else {
+      var warn = [];
+      if (cfg.mode === 'pins' && !cfg.thickness) warn.push('Material thickness is taken from the program\'s deepest cut, not the board. Measure the board and set it, or the pin holes may stop short of the spoilboard.');
+      else if (cfg.mode === 'pins' && deepest > cfg.thickness + 2) warn.push('The program cuts ' + len(deepest) + ' deep, more than the Material thickness. Check it, or the pin holes may stop short of the spoilboard.');
+      if (dias.guessed) warn.push('A bit\'s size is not in the tool library, so ' + show(6.35, 3) + ' ' + unit + ' was assumed for it.');
+      if (!t) warn.push('The machine travel is not known, so the tiles are ' + len(longest()) + ' long. Set the longest tile to suit the machine.');
+      why = warn.join(' ');
+    }
     var mat = !p.error ? (cfg.axis === 'x' ? [size, (p.back - p.front) * u + cfg.margin] : [(p.back - p.front) * u + cfg.margin, size2]) : null;
 
     root.innerHTML =
@@ -822,13 +1081,18 @@
       stepper('longest', 'Longest tile', longest(), 'tile length') +
       '<div class="tl-rule"></div>' +
       '<div><div class="tl-label">Locators</div><div class="tl-seg" role="group" aria-label="Locators">' +
-        '<button type="button" data-mode="pins" aria-pressed="' + (cfg.mode === 'pins') + '">Dowel pins</button><button type="button" data-mode="probe" aria-pressed="' + (cfg.mode === 'probe') + '">Probe the holes</button></div>' +
+        '<button type="button" data-mode="pins" aria-pressed="' + (cfg.mode === 'pins') + '">Dowel pins</button><button type="button" data-mode="probe" aria-pressed="' + (cfg.mode === 'probe') + '">Probe the holes</button>' +
+        '<button type="button" data-mode="bit" aria-pressed="' + (cfg.mode === 'bit') + '">Bit in the hole</button></div>' +
         '<p class="tl-hint">' + (cfg.mode === 'pins'
           ? 'Tile 1 drills two pin holes through the board into the spoilboard. Each tile drills two more at its end. Slide the board until those sit on dowel pins in the pin holes.'
+          : cfg.mode === 'bit'
+          ? 'Each tile plunges two holes in the waste at its end with the bit it ends with' + (drills.length ? ', ' + drills.map(bitName).join(' or ') : '') + '. The holes are the bit\'s own size. After you slide the board, stop the spindle and jog that bit down into each hole: the next tile is moved and turned to match. No probe needed.'
           : 'Each tile drills two holes in the waste at its end. After you slide the board, the 3D probe finds them and the next tile is moved and turned to match.') + '</p></div>' +
-      stepper('hole', 'Hole size', cfg.hole, 'hole size') +
+      (cfg.mode === 'bit' ? '' : stepper('hole', 'Hole size', cfg.hole, 'hole size')) +
       stepper('margin', 'Waste margin', cfg.margin, 'margin') +
       stepper('thickness', 'Material thickness', thickness(), 'thickness') +
+      (cfg.mode === 'pins' ? stepper('pinDepth', 'Pin depth', pinDepth(), 'pin depth') +
+        '<p class="tl-hint" style="margin-top:0 !important">The pin holes go ' + len(thickness() + pinDepth()) + ' deep' + (drills.length ? ', drilled by ' + drills.map(bitName).join(' or ') : '') + '. The flutes must reach that deep.</p>' : '') +
       '</div></div>' +
       '<div class="tl-foot"><p' + (stop ? ' class="tl-bad"' : '') + ' id="tl-msg">' + esc(message || why) + '</p><button type="button" id="tl-cancel">Cancel</button>' +
       '<button type="button" class="tl-primary" id="tl-make"' + (stop || busy ? ' disabled' : '') + '>Make ' + (p.error ? '' : p.n + ' ') + 'tiles</button></div>';
@@ -837,11 +1101,12 @@
     panZoom();
     root.querySelectorAll('[data-axis]').forEach(function (b) { b.onclick = function () { cfg.axis = b.dataset.axis; cfg.longest = null; view = null; message = ''; save(); setup(); }; });
     root.querySelectorAll('[data-mode]').forEach(function (b) { b.onclick = function () { cfg.mode = b.dataset.mode; message = ''; save(); setup(); }; });
-    var current = function (id) { return id === 'longest' ? longest() : id === 'thickness' ? thickness() : cfg[id]; };
+    var current = function (id) { return id === 'longest' ? longest() : id === 'thickness' ? thickness() : id === 'pinDepth' ? pinDepth() : cfg[id]; };
     var put = function (id, mm) {
       var lim = LIMIT[id];
       if (id === 'longest' && longestMax()) lim = [lim[0], longestMax()];
       cfg[id] = Math.min(lim[1], Math.max(lim[0], parseFloat(mm.toFixed(4))));
+      if (id === 'thickness') cfg.thicknessOf = source.hash;
       var box = $('in-' + id);
       if (box) box.value = show(cfg[id], imperial ? 3 : 2);
     };
@@ -884,7 +1149,12 @@
         if (box.value.trim() === '' || isNaN(v)) { box.value = show(current(id), imperial ? 3 : 2); return; }
         put(id, v * U); message = ''; save(); setup();
       });
-      box.addEventListener('keydown', function (e) { if (e.key === 'Enter') box.blur(); });
+      box.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter') return;
+        // Enter on the thickness as it stands says it is right.
+        if (id === 'thickness' && !cfg.thickness && parseFloat(box.value) === parseFloat(show(thickness(), imperial ? 3 : 2))) { put(id, thickness()); message = ''; save(); setup(); return; }
+        box.blur();
+      });
     });
     $('make').onclick = make;
   }
@@ -902,7 +1172,7 @@
   function make() {
     if (busy) return;
     busy = true; $('make').disabled = true;
-    cfg.session = { name: source.name, file: source.file, hash: hash(source.content), opts: opts(), n: pl.n, next: 1 };
+    cfg.session = { name: source.name, file: source.file, hash: source.hash, opts: opts(), box: { x0: prog.x0, x1: prog.x1, y0: prog.y0, y1: prog.y1 }, n: pl.n, next: 1 };
     window.__ncTiling = { source: source };
     load(0, TL.slide(pl, 0)).then(function () { save(); closeDialog(); }).catch(function (e) {
       busy = false; cfg.session = null; message = e.message; setup();
@@ -924,7 +1194,7 @@
     var list = '';
     for (var i = 0; i < n; i++) {
       var state = i < s.next ? 'Loaded before' : i === s.next ? 'Next' : '';
-      list += '<button type="button" class="tl-tile" data-tile="' + i + '" aria-pressed="' + (i === sel) + '"><em>' + (i < s.next ? '✓' : i + 1) + '</em><span>Tile ' + (i + 1) + (state ? '<small>' + state + '</small>' : '') + '</span></button>';
+      list += '<button type="button" class="tl-tile" data-tile="' + i + '" aria-pressed="' + (i === sel) + '"' + (busy ? ' disabled' : '') + '><em>' + (i < s.next ? '✓' : i + 1) + '</em><span>Tile ' + (i + 1) + (state ? '<small>' + state + '</small>' : '') + '</span></button>';
     }
 
     var cards = '';
@@ -935,17 +1205,21 @@
       if (pl.tiles[0] && s.opts.mode === 'pins') {
         cards += card(2, false, 'Seat the holes on the dowel pins', '<p>Put dowel pins in the two pin holes tile 1 drilled in the spoilboard, then lower the board so the holes from tile ' + sel + ' drop onto them. Clamp it down.</p>');
       } else {
+        var bitMode = s.opts.mode === 'bit';
         var holeBox = function (key, label, at) {
           var got = found[key];
           return '<div class="tl-hole"><b>' + label + '</b><small>' + (got ? 'Found at X ' + show(got.x, 2) + ' · Y ' + show(got.y, 2) : doing === key ? 'Probing…' : 'Expected near X ' + show(at.x, 1) + ' · Y ' + show(at.y, 1)) + '</small>' +
-            '<div><button type="button" data-go="' + key + '"' + (busy ? ' disabled' : '') + '>Go to hole</button><button type="button" data-probe="' + key + '"' + (busy ? ' disabled' : '') + '>Probe here</button></div></div>';
+            '<div><button type="button" data-go="' + key + '"' + (busy ? ' disabled' : '') + '>Go to hole</button>' +
+            (bitMode ? '<button type="button" data-mark="' + key + '"' + (busy ? ' disabled' : '') + '>Bit is in</button>' : '<button type="button" data-probe="' + key + '"' + (busy ? ' disabled' : '') + '>Probe here</button>') + '</div></div>';
         };
         var backAt = found.front ? { x: found.front.x + exp[1].x - exp[0].x, y: found.front.y + exp[1].y - exp[0].y } : exp[1];
-        var body = '<p>Put the 3D probe in, with its length measured. Go to each hole and jog until the probe is over it, then press Probe here. The probe goes down until it is 3 mm into the hole, and stops if it touches the board.</p>' +
+        var body = (bitMode
+          ? '<p>Stop the spindle, with the bit that drilled the holes still in it (' + show(pl.tiles[sel - 1].dia * u, imperial ? 4 : 3) + ' ' + unit + (pl.tiles[sel - 1].bit ? ', T' + pl.tiles[sel - 1].bit : '') + '). Go to each hole and jog the bit down in small steps: it goes in only when it is right over the hole. If it touches the board, stop, lift it, move a little and try again. When it is ' + len(-Math.max(pl.depth * u / 2, -2)) + ' or more into the hole, press Bit is in: the bit is lifted out.</p>'
+          : '<p>Put the 3D probe in, with its length measured. Go to each hole and jog until the probe is over it, then press Probe here. The probe goes down until it is 3 mm into the hole, and stops if it touches the board.</p>') +
           '<div class="tl-holes">' + holeBox('front', a === 'x' ? 'Front hole' : 'Left hole', exp[0]) + holeBox('back', a === 'x' ? 'Back hole' : 'Right hole', backAt) + '</div>' +
           (fit ? '<p>' + (fit.error ? '<span style="color:var(--tl-warn)">' + esc(fit.error) + '</span>' : 'The board is off by X ' + show(fit.dx, 2) + ' · Y ' + show(fit.dy, 2) + ' ' + unit + ' and turned ' + fit.turn.toFixed(2) + '°. Tile ' + (sel + 1) + ' is moved and turned to match.') + '</p>' : '') +
           '<div class="tl-jog"><div class="tl-dro" id="tl-dro"></div><nc-step-control></nc-step-control><nc-jog-control></nc-jog-control></div>';
-        cards += card(2, !both || (fit && fit.error), 'Find the locator holes', body);
+        cards += card(2, !both || (fit && fit.error), bitMode ? 'Put the bit in the locator holes' : 'Find the locator holes', body);
       }
     }
     var canLoad = sel === 0 || s.opts.mode === 'pins' || (both && fit && !fit.error);
@@ -955,15 +1229,16 @@
     root.innerHTML =
       '<div class="tl-head"><h2>Tiling</h2><span class="tl-chip">' + esc(s.name) + '</span><span class="tl-chip tl-chip-on">Tile ' + (sel + 1) + ' of ' + n + '</span>' +
       '<button type="button" class="tl-close" id="tl-x" aria-label="Close"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></button></div>' +
-      '<div class="tl-mid"><div class="tl-tiles"><h3>TILES</h3>' + list + '<button type="button" id="tl-over" style="margin-top:auto">Start over</button></div>' +
+      '<div class="tl-mid"><div class="tl-tiles"><h3>TILES</h3>' + list + '<button type="button" id="tl-over" style="margin-top:auto"' + (busy ? ' disabled' : '') + '>Start over</button></div>' +
       '<div class="tl-steps">' + cards + '</div></div>' +
       '<div class="tl-foot"><p id="tl-msg"' + (bad ? ' class="tl-bad"' : '') + '>' + esc(message) + '</p><button type="button" id="tl-cancel">Close</button></div>';
 
     $('x').onclick = closeDialog; $('cancel').onclick = closeDialog;
-    $('over').onclick = function () { cfg.session = null; save(); message = ''; bad = false; setup(); };
+    $('over').onclick = function () { cfg.session = null; save(); message = ''; bad = false; if (readSource(source)) begin(); };
     root.querySelectorAll('[data-tile]').forEach(function (b) { b.onclick = function () { sel = +b.dataset.tile; found = { front: null, back: null }; message = ''; bad = false; nextView(); }; });
     root.querySelectorAll('[data-go]').forEach(function (b) { b.onclick = function () { goHole(b.dataset.go, b.dataset.go === 'front' ? exp[0] : backAt); }; });
     root.querySelectorAll('[data-probe]').forEach(function (b) { b.onclick = function () { probeHole(b.dataset.probe); }; });
+    root.querySelectorAll('[data-mark]').forEach(function (b) { b.onclick = function () { markHole(b.dataset.mark); }; });
     $('load').onclick = loadNext;
     dro();
   }
@@ -975,15 +1250,24 @@
   function say(text, isBad) { message = text; bad = !!isBad; var m = $('msg'); if (m) { m.textContent = text; m.className = isBad ? 'tl-bad' : ''; } }
 
   function goHole(key, at) {
-    if (!ready()) { say(ms.connected ? 'The machine is busy.' : 'The machine is not connected.', true); return; }
+    if (spinning()) { say('The spindle is running. Stop it first.', true); return; }
+    if (!ready()) { say(busyWhy(), true); return; }
     if (!ms.homed && (ms.homingCycle & 4)) { say('Home the machine first, or jog to the hole.', true); return; }
     busy = true; say(''); nextView();
     goTo(at).then(function () { busy = false; nextView(); }, function (e) { busy = false; say(e.message, true); nextView(); });
   }
 
+  /** Before a hole is found again: its old place goes, and the other's too when the two didn't fit (the board moves in between). */
+  function forget(key) {
+    if (found.front && found.back && fitted().error) found = { front: null, back: null };
+    found[key] = null;
+  }
+
   /** The 3D probe's centre-of-a-hole routine, from where the probe is now. */
   function probeHole(key) {
-    if (!ready()) { say(ms.connected ? 'The machine is busy.' : 'The machine is not connected.', true); return; }
+    if (spinning()) { say('The spindle is running. Stop it first.', true); return; }
+    if (!ready()) { say(busyWhy(), true); return; }
+    forget(key);
     busy = true; doing = key; say(''); nextView();
     var before = triple(ms.WCO);
     // The routine's first move is a probing move straight down: from where the
@@ -1010,14 +1294,27 @@
     }).then(function () { busy = false; doing = ''; nextView(); }, function (e) { busy = false; doing = ''; say(e.message, true); nextView(); });
   }
 
+  /** Bit in the hole: the bit, down in the hole with the spindle stopped, is at its centre. No probing. */
+  function markHole(key) {
+    if (spinning()) { say('The spindle is running. Stop it before you put the bit in a hole.', true); return; }
+    if (!ready()) { say(busyWhy(), true); return; }
+    var p = spindle();
+    var inMm = Math.max(pl.depth * prog.u / 2, -2);
+    if (!(p.z <= inMm + 1e-6)) { say('Jog the bit at least ' + len(-inMm) + ' down into the hole first.', true); return; }
+    forget(key);
+    busy = true; say(''); nextView();
+    lift().then(function () { found[key] = { x: p.x, y: p.y }; busy = false; nextView(); }, function (e) { busy = false; say(e.message, true); nextView(); });
+  }
+
   /** The move that matches the holes found, with how far off and turned the board is. */
   function fitted() {
     var u = prog.u, t = pl.tiles[sel], f = t.from_holes[0], b = t.from_holes[1];
     var F = { x: found.front.x / u, y: found.front.y / u }, B = { x: found.back.x / u, y: found.back.y / u };
     var want = Math.hypot(b.x - f.x, b.y - f.y) * u, got = Math.hypot(B.x - F.x, B.y - F.y) * u;
-    if (Math.abs(want - got) > 1.5) return { error: 'The holes found are ' + len(got) + ' apart, not ' + len(want) + '. Probe them again.' };
+    var again = cfg.session.opts.mode === 'bit' ? 'find both holes' : 'probe both holes';
+    if (Math.abs(want - got) > 1.5) return { error: 'The holes found are ' + len(got) + ' apart, not ' + len(want) + '. ' + again.charAt(0).toUpperCase() + again.slice(1) + ' again.' };
     var T = TL.located(f, b, F, B);
-    if (Math.abs(T.turn) > 3) return { error: 'The board is turned ' + T.turn.toFixed(1) + '°. Straighten it and probe again.' };
+    if (Math.abs(T.turn) > 3) return { error: 'The board is turned ' + T.turn.toFixed(1) + '°. Straighten it and ' + again + ' again.' };
     var nominal = TL.apply(TL.slide(pl, sel), f);
     return { T: T, turn: T.turn, dx: found.front.x - nominal.x * u, dy: found.front.y - nominal.y * u };
   }
@@ -1039,7 +1336,17 @@
     var read = TL.readProgram(src.content);
     if (read.error) { note('This program can\'t be split', read.error); return false; }
     source = src; prog = read; dias = bits();
+    source.hash = hash(src.content);
+    // A thickness belongs to the board it was measured on: another program starts without one.
+    if (cfg.thicknessOf !== source.hash) cfg.thickness = null;
     return true;
+  }
+
+  /** Asks about a zero that looks to be on the spoilboard, then sets up. */
+  function begin() {
+    if (!prog.lowZero) { setup(); return; }
+    note('Is Z0 on top of the material?', 'Much of this program cuts well above Z0 and it goes no deeper than ' + len(-prog.minZ * prog.u) + ' below it, as if Z0 were on the spoilboard. Tiling needs Z0 on top of the material: with it on the spoilboard, the tiles and the locator holes come out wrong.',
+      [['Z0 is on top', setup]]);
   }
 
   /** The original program of the tiling in progress, when it can still be read. */
@@ -1056,13 +1363,17 @@
   function resume(src) {
     if (!readSource(src)) return;
     window.__ncTiling = { source: src };
+    // The bounds tile 1 was made with (v0.1.0 kept none, and measured arcs loosely): the tiles must not move.
+    var box = cfg.session.box || prog.v1;
+    prog.x0 = box.x0; prog.x1 = box.x1; prog.y0 = box.y0; prog.y1 = box.y1;
     pl = TL.plan(prog, cfg.session.opts);
-    if (pl.error || pl.n !== cfg.session.n) { cfg.session = null; save(); setup(); return; }
+    if (pl.error || pl.n !== cfg.session.n) { cfg.session = null; save(); prog = TL.readProgram(src.content); begin(); return; }
     sel = Math.min(cfg.session.next, pl.n - 1);
     nextView();
   }
 
-  Promise.all([getJson('/api/server-state'), getJson('/api/settings'), getJson('/api/tools').catch(function () { return []; })]).then(function (all) {
+  // /api/tools/active is what a T number means (Tool Numbering by slot or by ID); ncSender before 2.0.173 has only /api/tools.
+  Promise.all([getJson('/api/server-state'), getJson('/api/settings'), getJson('/api/tools/active').catch(function () { return getJson('/api/tools'); }).catch(function () { return []; })]).then(function (all) {
     var settings = all[1];
     toolList = Array.isArray(all[2]) ? all[2] : [];
     onState(all[0]);
@@ -1075,10 +1386,10 @@
     return fetch(BASE + '/api/gcode-files/current/download').then(function (r) { if (!r.ok) throw new Error('none'); return r.text(); }).then(function (text) {
       if (!alive()) return;
       var name = String(job.filename).split(/[\\/]/).pop();
-      var tile = text.match(/^\(Tiling: tile (\d+) of (\d+)/);
-      if (tile) {
-        if (!cfg.session) { note('Load the original program', 'This is one tile of a tiling. Open the original program to start again.'); return; }
-        cfg.session.next = Math.max(cfg.session.next, +tile[1]);
+      var tile = TL.tileOf(text, cfg.session ? cfg.session.n : 0, cfg.session ? cfg.session.name : '');
+      if (tile !== null) {
+        if (!tile) { note('Load the original program', cfg.session ? 'This is a tile of another tiling, not of ' + cfg.session.name + ' in progress. Open an original program.' : 'This is one tile of a tiling. Open the original program to start again.'); return; }
+        cfg.session.next = Math.max(cfg.session.next, tile);
         return sessionSource().then(resume, function () {
           note('Load ' + cfg.session.name + ' again', 'Tiling needs the original program to make tile ' + (cfg.session.next + 1) + '. Open it, then start Tiling again: it continues where you left off.');
         });
@@ -1086,7 +1397,7 @@
       var src = { name: name, file: job.sourceFile || job.filename, content: text };
       if (cfg.session && cfg.session.hash === hash(text) && cfg.session.next > 0 && cfg.session.next < cfg.session.n) { resume(src); return; }
       if (!readSource(src)) return;
-      setup();
+      begin();
     });
   }).catch(function (e) {
     if (!alive()) return;
