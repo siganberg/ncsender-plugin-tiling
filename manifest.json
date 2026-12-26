@@ -1,7 +1,7 @@
 {
   "id": "com.ncsender.tiling",
   "name": "Tiling",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minAppVersion": "2.0.88",
   "author": "ncSender",
   "description": "Cut a job bigger than your machine in tiles: slide the board between them, and locator holes line each tile up with the last",
