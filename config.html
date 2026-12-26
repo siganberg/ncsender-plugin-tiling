@@ -152,7 +152,9 @@
       words(code).forEach(function (w) {
         if (w.l === 'S') m.s = w.t;
         else if (w.l === 'M' && w.v >= 3 && w.v <= 5) m.spin = w.v;
-        else if (w.l === 'M' && w.v >= 7 && w.v <= 9) m.cool = w.v;
+        else if (w.l === 'M' && w.v === 7) m.mist = 'M7';
+        else if (w.l === 'M' && w.v === 8) m.flood = 'M8';
+        else if (w.l === 'M' && w.v === 9) m.mist = m.flood = '';
         else if (w.l === 'G' && w.v >= 54 && w.v < 60) m.wcs = 'G' + w.v;
         else if (w.l === 'G') for (var k in MODES) if (MODES[k].indexOf(w.v) >= 0) m[k] = 'G' + w.v;
       });
@@ -595,8 +597,8 @@
           if (t1 - t0 < 1e-9) { if (near(act, p)) leave(g); return; }
         }
         var s = t0 > 0 ? lerp(p, q, t0) : p, e = t1 < 1 ? lerp(p, q, t1) : q;
-        // A rapid from a spot the machine isn't at: straight to its end.
-        if (!g && act && !near(act, s)) { reach(e, 0); return; }
+        // A rapid from a spot the machine isn't at: straight to its end, or not at all when that is outside the tile.
+        if (!g && act && !near(act, s)) { if (t1 === 1) reach(e, 0); return; }
         reach(s, g);
         var zs = act.z;
         emit('G' + g + ' ' + xy(e) + (e.z !== null && (act.z === null || Math.abs(e.z - act.z) > EPS) ? ' Z' + f(e.z) : '') + (g ? ' F' + f(fv || own.cut) : ''));
@@ -697,7 +699,9 @@
       var starts = own.spin < 5, runs = s.modes.spin < 5 && s.modes.spin !== now.spin && !starts;
       if (s.modes.s !== now.s && (runs || starts) && s.modes.s && !own.s) after.push(s.modes.s);
       if (runs) after.push('M' + s.modes.spin);
-      if (s.modes.cool < 9 && s.modes.cool !== now.cool && !s.lines.some(function (l) { return /M0?[78](?![0-9])/.test(splitLine(l).code); })) after.push('M' + s.modes.cool);
+      if (!s.lines.some(function (l) { return /M0?[78](?![0-9])/.test(splitLine(l).code); })) {
+        ['mist', 'flood'].forEach(function (k) { if (s.modes[k] && s.modes[k] !== now[k]) after.push(s.modes[k]); });
+      }
       return { before: before.length ? [before.join(' ')] : [], after: after.length ? [after.join(' ')] : [] };
     }
 

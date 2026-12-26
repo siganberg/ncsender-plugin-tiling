@@ -418,6 +418,15 @@ test('a cut that leaves the tile for good lifts before the spindle stops or the 
   all.forEach(r => assert.deepStrictEqual(r.bad, []));
 });
 
+test('a rapid back through a slot at depth does not leave the bit down in the tiles it crosses', () => {
+  const back = [...HEAD, 'G0 X0 Y0', 'G1 Z-3 F300', 'G1 X2000 F1500', 'G0 X0 M0', 'G0 Z5', 'M5', 'M30'];
+  ['probe', 'bit', 'pins'].forEach(mode => tiles(back, { mode, pinDepth: 10 }).slice(1).forEach(r => {
+    const at = r.moves[r.moves.length - 1].b;
+    assert.ok(at.z >= 5, mode + ' tile ' + (r.t.k + 1) + ' ends at Z' + at.z);
+    assert.deepStrictEqual(r.bad.filter(b => !/rapid across/.test(b)), []);
+  }));
+});
+
 test('a tile with no cuts drills its holes before the spindle stops', () => {
   const all = tiles([...HEAD, 'G0 X0 Y0', 'G1 Z-1 F300', 'G1 X100', 'G0 Z5', 'G0 X1900', 'G1 Z-1 F300', 'G1 X2000', 'G0 Z5', 'M5', 'M30']);
   all.forEach(r => assert.deepStrictEqual(r.bad, []));
@@ -508,8 +517,8 @@ const code = (lines, k, o) => { const prog = TL.readProgram(lines.join('\n')); a
 test('what a left out part had set is said again', () => {
   const cut = (a, b) => [`G0 X${a} Y0`, 'G1 Z-1 F300', `G1 X${b} F900`, 'G0 Z5'];
   // T1 only cuts in tile 1; units, workspace, speed, coolant and G90 come from its part or from T2's.
-  const out = code(['T1 M6', 'G21 G90 G55 G17', 'S9000 M3', 'G0 Z5', ...cut(0, 10), 'S12000 M8', 'T2 M6', ...cut(0, 2000), 'G91 G28 Z0', 'T3 M6', 'G90', ...cut(0, 20), 'T4 M6', ...cut(1500, 1600), 'M5 M9', 'M30'], 1);
-  assert.ok(out.indexOf('G21 G55 G90 G17') === 1 && out[2] === 'T2 M6' && out[3] === 'S12000 M3 M8', out.join('\n'));
+  const out = code(['T1 M6', 'G21 G90 G55 G17', 'S9000 M3', 'G0 Z5', ...cut(0, 10), 'S12000 M7', 'M8', 'T2 M6', ...cut(0, 2000), 'G91 G28 Z0', 'T3 M6', 'G90', ...cut(0, 20), 'T4 M6', ...cut(1500, 1600), 'M5 M9', 'M30'], 1);
+  assert.ok(out.indexOf('G21 G55 G90 G17') === 1 && out[2] === 'T2 M6' && out[3] === 'S12000 M3 M7 M8', out.join('\n'));
   const last = code(['T1 M6', 'G21 G90 G55 G17', 'S9000 M3', 'G0 Z5', ...cut(0, 10), 'T2 M6', ...cut(0, 2000), 'G91 G28 Z0', 'T3 M6', 'G90', ...cut(0, 20), 'T4 M6', ...cut(1500, 1600), 'M5', 'M30'], 2);
   assert.strictEqual(last[last.indexOf('T4 M6') - 1], 'G90');
   // Nothing is added when nothing was left out, or when the part sets it itself.
