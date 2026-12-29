@@ -27,6 +27,8 @@ The preview marks X0 Y0. Once the machine is homed, the dashed box is what it ca
 
 **Show the steps** plays your tiling in the preview, step by step: each tile cut, the board slid, and the holes put on the pins, probed or found with the bit. It moves nothing on the machine. When you open Tiling again for the next tile, a small picture shows the step you are at.
 
+![Show the steps: tile 2 is cut](docs/screenshots/steps.png)
+
 ## Good to know
 
 - The locator holes are drilled by the bit each tile ends with, right after its last cut. A hole wider than the bit is bored with a helix, in rings when it is much wider. End the program with a straight bit: a V-bit, a chamfer bit or a thread mill can't drill them and is refused, a drill can't widen a hole and a surfacing bit can't plunge.
