@@ -89,7 +89,10 @@
   #tl-root .tl-nst > input::-webkit-outer-spin-button, #tl-root .tl-nst > input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
   #tl-root .tl-hint { font-size: 12px; line-height: 1.45; color: var(--color-text-secondary); margin-top: 8px !important; }
   #tl-root .tl-rule { height: 1px; background: var(--tl-line); flex: none; }
-  #tl-root .tl-tiles { width: 240px; flex: none; display: flex; flex-direction: column; gap: 8px; }
+  #tl-root .tl-mini { flex: none; border-radius: 12px; background: var(--color-surface-muted); border: 1px solid var(--tl-line); padding: 8px; display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+  #tl-root .tl-mini #tl-svg { flex: none; height: 200px; cursor: default; touch-action: auto; }
+  #tl-root .tl-mini p { font-size: 13px; font-weight: 600; text-align: center; }
+  #tl-root .tl-tiles { width: clamp(240px, 24%, 300px); flex: none; display: flex; flex-direction: column; gap: 8px; }
   #tl-root .tl-tiles h3 { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--color-text-secondary); }
   #tl-root .tl-tile { display: flex !important; align-items: center; gap: 10px; min-height: 60px !important; text-align: left; background: var(--color-surface-muted) !important; }
   #tl-root .tl-tile[aria-pressed=true] { border-color: var(--color-accent) !important; background: color-mix(in srgb, var(--color-accent) 14%, var(--color-surface)) !important; }
@@ -963,7 +966,7 @@
   function longest() { var m = longestMax(); return cfg.longest ? (m ? Math.min(cfg.longest, m) : cfg.longest) : (m || 600); }
   function thickness() { return cfg.thickness || Math.max(1, -prog.minZ * prog.u); }
   function board() {
-    return TL.board(prog, { x: cfg.boardX, y: cfg.boardY, dia: dias.widest, margin: cfg.margin, from: { x: cfg.boardLeft, y: cfg.boardFront } });
+    return TL.board(prog, { x: cfg.boardX, y: cfg.boardY, dia: dias.widest, margin: (made || cfg).margin, from: { x: cfg.boardLeft, y: cfg.boardFront } });
   }
   /** The space left of the cut or in front of it, as drawn (mm), or null without that size. */
   function spaceNow(side) {
@@ -1057,15 +1060,15 @@
 
   function previewSvg(p) {
     var u = prog.u, r = dias.widest / 2 / u, a = p.axis;
-    var m = cfg.margin / u;
+    var m = (made || cfg).margin / u, small = play && play.small;
     // The cuts with the waste beside them, and the board: as given, else just that much.
     var need = a === 'x'
       ? { x0: prog.x0 - r, x1: prog.x1 + r, y0: p.front - m / 2, y1: p.back + m / 2 }
       : { x0: p.front - m / 2, x1: p.back + m / 2, y0: prog.y0 - r, y1: prog.y1 + r };
     var bd = board(), bx = bd.x || [need.x0, need.x1], by = bd.y || [need.y0, need.y1], wood = { x0: bx[0], x1: bx[1], y0: by[0], y1: by[1] };
     var box = { x0: Math.min(need.x0, wood.x0), x1: Math.max(need.x1, wood.x1), y0: Math.min(need.y0, wood.y0), y1: Math.max(need.y1, wood.y1) };
-    // Drawn about 900 units across its longest side; the view is then fitted to what is drawn.
-    var k = 900 / Math.max(box.x1 - box.x0, box.y1 - box.y0);
+    // Drawn about 900 units across its longest side (300 beside the next tile's cards); the view is then fitted to what is drawn.
+    var k = (small ? 300 : 900) / Math.max(box.x1 - box.x0, box.y1 - box.y0);
     var X = function (x) { return (x - box.x0) * k; }, Y = function (y) { return (box.y1 - y) * k; };
     var bb = { x0: 0, y0: 0, x1: (box.x1 - box.x0) * k, y1: (box.y1 - box.y0) * k };
     var ext = function (x0, y0, x1, y1) { bb.x0 = Math.min(bb.x0, x0); bb.y0 = Math.min(bb.y0, y0); bb.x1 = Math.max(bb.x1, x1); bb.y1 = Math.max(bb.y1, y1); };
@@ -1115,7 +1118,7 @@
       var tw = (travel('x') || spot.x[1] - spot.x[0]) / u, th = (travel('y') || spot.y[1] - spot.y[0]) / u;
       var sx = span('x', tw * u, 'left', 'right'), sy = span('y', th * u, 'front', 'back');
       o.push('<rect x="' + (X(sx) - 3).toFixed(1) + '" y="' + (Y(sy + th) - 3).toFixed(1) + '" width="' + (tw * k + 6).toFixed(1) + '" height="' + (th * k + 6).toFixed(1) + '" fill="none" stroke="var(--tl-travel)" stroke-width="1.6" stroke-dasharray="6 4"/>');
-      o.push('<text x="' + X(sx).toFixed(1) + '" y="' + (Y(sy + th) - 10).toFixed(1) + '" font-size="13" style="fill:var(--tl-travel)">Machine travel ' + show(t) + (t2 ? ' × ' + show(t2) : '') + ' ' + unit + (asSet ? '' : at ? ', once X0 Y0 is set' : ' (size only)') + '</text>');
+      if (!small) o.push('<text x="' + X(sx).toFixed(1) + '" y="' + (Y(sy + th) - 10).toFixed(1) + '" font-size="13" style="fill:var(--tl-travel)">Machine travel ' + show(t) + (t2 ? ' × ' + show(t2) : '') + ' ' + unit + (asSet ? '' : at ? ', once X0 Y0 is set' : ' (size only)') + '</text>');
       ext(X(sx) - 3, Y(sy + th) - 26, X(sx) + tw * k + 3, Y(sy) + 3);
     }
     // X0 Y0 of tile 1, with the ways X and Y go.
@@ -1129,7 +1132,7 @@
       // Room for the board to slide, and what only shows while the steps play.
       var far = p.step * (p.n - 1) * k;
       if (a === 'x') ext(-far, 0, 0, 0); else ext(0, 0, 0, bb.y1 + far);
-      if (cfg.mode === 'pins') p.tiles[0].holes.slice(2).forEach(function (h) { o.push('<circle class="tl-pin" cx="' + X(h.x).toFixed(1) + '" cy="' + Y(h.y).toFixed(1) + '" r="' + Math.max(5, p.tiles[0].hole / 2 * k).toFixed(1) + '" fill="var(--tl-cut)" stroke="var(--color-text-primary)" stroke-width="1.6"/>'); });
+      if ((made || cfg).mode === 'pins') p.tiles[0].holes.slice(2).forEach(function (h) { o.push('<circle class="tl-pin" cx="' + X(h.x).toFixed(1) + '" cy="' + Y(h.y).toFixed(1) + '" r="' + Math.max(5, p.tiles[0].hole / 2 * k).toFixed(1) + '" fill="var(--tl-cut)" stroke="var(--color-text-primary)" stroke-width="1.6"/>'); });
       o.push('<g id="tl-bit"><circle id="tl-ring" r="16" fill="none" stroke="var(--tl-cut)" stroke-width="2.5"/><circle r="6.5" fill="var(--tl-cut)" stroke="#fff" stroke-width="2"/></g>');
       play.X = X; play.Y = Y; play.k = k;
       // With many tiles, close to the machine: the board runs out of view on both sides.
@@ -1140,7 +1143,7 @@
     }
     var gap = 24;
     fit = [bb.x0 - gap, bb.y0 - gap, bb.x1 - bb.x0 + 2 * gap, bb.y1 - bb.y0 + 2 * gap];
-    var vb = (view || fit).map(function (v) { return v.toFixed(1); }).join(' ');
+    var vb = (small ? fit : view || fit).map(function (v) { return v.toFixed(1); }).join(' ');
     return '<svg id="tl-svg" viewBox="' + vb + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="The program split into ' + p.n + ' tiles">' + o.join('') + '</svg>';
   }
 
@@ -1194,18 +1197,35 @@
   // --------------------------------------------------------------- the steps, played
 
   // The steps of this tiling in the preview: { i: the step, f: how far it is (0 to 1), going, key }, or null.
-  var play = null, LASTS = { zero: 3500, cut: 5000, slide: 3500, find: 5000 };
+  // Small, it goes round play.list, the steps of the tile that is next.
+  var play = null, made = null, LASTS = { zero: 3500, cut: 5000, slide: 3500, find: 5000 };
   var still = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   function icon(d) { return '<svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><path d="' + d + '"/></svg>'; }
   function stepText(st) {
-    var next = 'tile ' + (st.k + 1), last = st.k === pl.n - 1, pins = cfg.mode === 'pins';
+    var next = 'tile ' + (st.k + 1), last = st.k === pl.n - 1, pins = (made || cfg).mode === 'pins';
     if (st.do === 'zero') return 'Clamp the board and set X0 Y0 ' + (zeroAt() || 'as for the original program.');
     if (st.do === 'cut') return 'Run ' + next + '. It cuts its part of the job' + (last ? ', and that is all of it.' : pins && !st.k ? ', then drills two locator holes at its end and two pin holes at its start.' : ', then drills two locator holes at its end.');
     if (st.do === 'slide') return (pins ? 'Lift the board' : 'Unclamp the board') + ' and slide it ' + len(pl.step * prog.u) + (pl.axis === 'x' ? ' to the left.' : ' toward the front.');
     return pins ? (st.k === 1 ? 'Put dowel pins in the two pin holes in the spoilboard. Lower' : 'Lower') + ' the board so its last holes drop onto the pins, and clamp it.'
-      : cfg.mode === 'bit' ? 'Clamp the board and stop the spindle. Jog the bit down into each hole: ' + next + ' is moved and turned to match.'
+      : (made || cfg).mode === 'bit' ? 'Clamp the board and stop the spindle. Jog the bit down into each hole: ' + next + ' is moved and turned to match.'
       : 'Clamp the board and put the 3D probe in. Probe both holes: ' + next + ' is moved and turned to match.';
   }
+  function shortText(st) {
+    return st.do === 'zero' ? 'Set X0 Y0' : st.do === 'cut' ? 'Run tile ' + (st.k + 1) : st.do === 'slide' ? 'Slide the board' : made.mode === 'pins' ? 'Seat it on the pins' : 'Find the holes';
+  }
+  /** Beside the next tile's cards: where the tiling is now. ready: nothing is left to find. */
+  function miniSteps(ready) {
+    var steps = TL.steps(pl), at = function (what) { return steps.findIndex(function (st) { return st.k === sel && st.do === what; }); };
+    var finding = seeking || found.front || found.back, list = !sel ? [at('zero'), at('cut')] : made.mode === 'pins' ? [at('slide'), at('find'), at('cut')]
+      : ready ? [at('cut')] : finding ? [at('find')] : [at('slide'), at('find')];
+    // Both found but not fitting: both again.
+    var hole = !finding || ready || (!seeking && found.front && found.back) ? undefined : seeking ? +(seeking === 'back') : found.front ? 1 : 0, key = list.join() + '|' + hole;
+    if (play) cancelAnimationFrame(play.frame);
+    if (!play || !play.small || play.key !== key) play = { small: true, key: key, list: list, i: list[0], f: 0, going: true };
+    play.hole = hole;
+    return '<div class="tl-mini" id="tl-mini">' + previewSvg(pl) + '<p id="tl-step"></p></div>';
+  }
+  function wireSteps() { play.steps = TL.steps(pl); play.strokes = thin(prog.strokes, 1500); play.paths = []; play.done = []; }
   /** Under the preview: the button that plays the steps, or what steers them. */
   function playBar(p) {
     if (!play) return '<div class="tl-only">' + (cfg.boardX && cfg.boardY ? '' : '<span>This shows the cut and its waste margin, not your whole board.</span>') + (p.n > 1 ? '<button type="button" id="tl-play" class="tl-fit">Show the steps</button>' : '') + '</div>';
@@ -1219,6 +1239,7 @@
     var slid = (st.do === 'slide' ? st.k - 1 + part(0.15, 0.85) : st.k) * pl.step * play.k;
     var move = 'translate(' + (a === 'x' ? -slid.toFixed(1) + ' 0' : '0 ' + slid.toFixed(1)) + ')';
     $('moves').setAttribute('transform', move);
+    if (play.small) $('zero').style.display = st.do === 'zero' ? '' : 'none';
     // What is cut: whole tiles before this one, and this one as far as it has got.
     var cuts = function (k) { return k < st.k || (k === st.k && st.do === 'cut'); };
     svg.querySelectorAll('[data-tile-of]').forEach(function (e) { e.setAttribute('opacity', cuts(+e.dataset.tileOf) ? 0.9 : 0.25); });
@@ -1247,7 +1268,7 @@
     var ring = false, holes = pl.tiles[st.k].holes;
     if (st.do === 'cut') { if (f >= 0.72 && holes.length) bit = holes[Math.min(holes.length - 1, Math.floor((f - 0.72) / 0.07 + 1e-6))]; }
     else if (st.do === 'zero') { bit = { x: 0, y: 0 }; ring = true; }
-    else if (st.do === 'find' && cfg.mode !== 'pins') { var t = part(0.42, 0.55), h = pl.tiles[st.k].from_holes; bit = { x: h[0].x + (h[1].x - h[0].x) * t, y: h[0].y + (h[1].y - h[0].y) * t }; ring = t === 0 || t === 1; }
+    else if (st.do === 'find' && (made || cfg).mode !== 'pins') { var t = play.hole === undefined ? part(0.42, 0.55) : play.hole, h = pl.tiles[st.k].from_holes; bit = { x: h[0].x + (h[1].x - h[0].x) * t, y: h[0].y + (h[1].y - h[0].y) * t }; ring = t === 0 || t === 1; }
     else bit = null;
     var b = $('bit');
     b.style.display = bit ? '' : 'none';
@@ -1258,7 +1279,9 @@
   }
   function stepNow() {
     var going = play.going, text = (play.i + 1) + ' of ' + play.steps.length + ' · ' + stepText(play.steps[play.i]);
+    if (play.small) text = 'Step ' + (play.i + 1) + ' of ' + play.steps.length + ' · ' + shortText(play.steps[play.i]);
     if ($('step').textContent !== text) $('step').textContent = text;
+    if (play.small) { drawStep(); return; }
     $('pause').innerHTML = icon(going ? 'M4 3h3.500v12H4zM10.500 3H14v12h-3.500z' : 'M4 2.500v13L15 9z');
     $('pause').setAttribute('aria-label', going ? 'Pause' : 'Play');
     $('prev').disabled = !play.i; $('next').disabled = play.i === play.steps.length - 1;
@@ -1272,6 +1295,7 @@
       if (was !== null) play.f += Math.min(100, now - was) / LASTS[play.steps[play.i].do];
       was = now;
       if (play.f < 1) drawStep();
+      else if (play.small) { play.i = play.list[(play.list.indexOf(play.i) + 1) % play.list.length]; play.f = 0; stepNow(); }
       else if (play.i < play.steps.length - 1) { play.i++; play.f = 0; stepNow(); }
       else { play.f = 1; play.going = false; stepNow(); }
       play.frame = requestAnimationFrame(tick);
@@ -1281,7 +1305,7 @@
   function wirePlay() {
     if ($('play')) $('play').onclick = function () { play = { i: 0, f: 0, going: true }; view = null; setup(); };
     if (!play) return;
-    play.steps = TL.steps(pl); play.strokes = thin(prog.strokes, 1500); play.paths = []; play.done = [];
+    wireSteps();
     // Standing still, a step is shown as it ends.
     var go = function (i) { play.i = i; play.f = play.going ? 0 : 1; stepNow(); };
     $('prev').onclick = function () { go(play.i - 1); };
@@ -1354,6 +1378,8 @@
     had = !had ? '' : had.id ? '#' + had.id : had.dataset.mode ? '[data-mode="' + had.dataset.mode + '"]' : had.dataset.axis ? '[data-axis="' + had.dataset.axis + '"]' : '';
     var o = opts(), p = TL.plan(prog, o, function (v) { return show(v, 3) + ' ' + unit; }), drills = drillBits(p), fits = p.n === 1;
     pl = p;
+    made = null;
+    if (play && play.small) { cancelAnimationFrame(play.frame); play = null; }
     // The steps start again when the tiling is another one.
     var key = [p.error, p.n, p.step, p.axis, cfg.mode].join('|');
     if (play && (p.error || fits)) { cancelAnimationFrame(play.frame); play = null; view = null; }
@@ -1528,7 +1554,8 @@
 
   // --------------------------------------------------------------- next tile
 
-  var sel = 1, found = { front: null, back: null }, doing = '';
+  // seeking: the hole last gone to or tried, until it is found.
+  var sel = 1, found = { front: null, back: null }, doing = '', seeking = '';
 
   function nextView() {
     var s = cfg.session, n = s.n, u = prog.u, a = pl.axis;
@@ -1536,6 +1563,7 @@
     var t = pl.tiles[sel], slideBy = len(pl.step * u);
     var nominal = TL.slide(pl, sel), exp = t.from_holes.map(function (h) { var w = TL.apply(nominal, h); return { x: w.x * u, y: w.y * u }; });
     var both = found.front && found.back, fit = both ? fitted() : null;
+    made = s.opts;
     var dir = a === 'x' ? 'to the left (toward X−)' : 'toward the front (toward Y−)';
 
     var list = '';
@@ -1576,17 +1604,18 @@
     root.innerHTML =
       '<div class="tl-head"><h2>Tiling</h2><span class="tl-chip">' + esc(s.name) + '</span><span class="tl-chip tl-chip-on">Tile ' + (sel + 1) + ' of ' + n + '</span>' +
       '<button type="button" class="tl-close" id="tl-x" aria-label="Close"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4 4l10 10M14 4L4 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg></button></div>' +
-      '<div class="tl-mid"><div class="tl-tiles"><h3>TILES</h3>' + list + '<button type="button" id="tl-over" style="margin-top:auto"' + (busy ? ' disabled' : '') + '>Start over</button></div>' +
+      '<div class="tl-mid"><div class="tl-tiles">' + miniSteps(both && !fit.error) + '<h3>TILES</h3>' + list + '<button type="button" id="tl-over" style="margin-top:auto"' + (busy ? ' disabled' : '') + '>Start over</button></div>' +
       '<div class="tl-steps">' + cards + '</div></div>' +
       '<div class="tl-foot"><p id="tl-msg"' + (bad ? ' class="tl-bad"' : '') + '>' + esc(message) + '</p><button type="button" id="tl-cancel">Close</button></div>';
 
     $('x').onclick = closeDialog; $('cancel').onclick = closeDialog;
     $('over').onclick = function () { cfg.session = null; save(); message = ''; bad = false; if (readSource(source)) begin(); };
-    root.querySelectorAll('[data-tile]').forEach(function (b) { b.onclick = function () { sel = +b.dataset.tile; found = { front: null, back: null }; message = ''; bad = false; nextView(); }; });
+    root.querySelectorAll('[data-tile]').forEach(function (b) { b.onclick = function () { sel = +b.dataset.tile; found = { front: null, back: null }; seeking = ''; message = ''; bad = false; nextView(); }; });
     root.querySelectorAll('[data-go]').forEach(function (b) { b.onclick = function () { goHole(b.dataset.go, b.dataset.go === 'front' ? exp[0] : backAt); }; });
     root.querySelectorAll('[data-probe]').forEach(function (b) { b.onclick = function () { probeHole(b.dataset.probe); }; });
     root.querySelectorAll('[data-mark]').forEach(function (b) { b.onclick = function () { markHole(b.dataset.mark); }; });
     $('load').onclick = loadNext;
+    wireSteps(); stepNow(); run();
     dro();
   }
 
@@ -1600,7 +1629,7 @@
     if (spinning()) { say('The spindle is running. Stop it first.', true); return; }
     if (!ready()) { say(busyWhy(), true); return; }
     if (!ms.homed && (ms.homingCycle & 4)) { say('Home the machine first, or jog to the hole.', true); return; }
-    busy = true; say(''); nextView();
+    busy = true; seeking = key; say(''); nextView();
     goTo(at).then(function () { busy = false; nextView(); }, function (e) { busy = false; say(e.message, true); nextView(); });
   }
 
@@ -1615,7 +1644,7 @@
     if (spinning()) { say('The spindle is running. Stop it first.', true); return; }
     if (!ready()) { say(busyWhy(), true); return; }
     forget(key);
-    busy = true; doing = key; say(''); nextView();
+    busy = true; doing = seeking = key; say(''); nextView();
     var before = triple(ms.WCO);
     // The routine's first move is a probing move straight down: from where the
     // probe is to 3 mm below the top. It stops on anything it touches on the way.
@@ -1636,7 +1665,7 @@
         return send('G21 G10 L20 P0 X' + f3(c.x) + ' Y' + f3(c.y)).then(function () { return c; });
       });
     }).then(function (c) {
-      found[key] = c;
+      found[key] = c; seeking = '';
       return lift();
     }).then(function () { busy = false; doing = ''; nextView(); }, function (e) { busy = false; doing = ''; say(e.message, true); nextView(); });
   }
@@ -1650,7 +1679,7 @@
     if (!(p.z <= inMm + 1e-6)) { say('Jog the bit at least ' + len(-inMm) + ' down into the hole first.', true); return; }
     forget(key);
     busy = true; say(''); nextView();
-    lift().then(function () { found[key] = { x: p.x, y: p.y }; busy = false; nextView(); }, function (e) { busy = false; say(e.message, true); nextView(); });
+    lift().then(function () { found[key] = { x: p.x, y: p.y }; seeking = ''; busy = false; nextView(); }, function (e) { busy = false; say(e.message, true); nextView(); });
   }
 
   /** The move that matches the holes found, with how far off and turned the board is. */

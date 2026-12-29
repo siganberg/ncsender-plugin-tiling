@@ -23,7 +23,7 @@ The program doesn't say how big the board is, so the preview shows the cut with 
 
 The preview marks X0 Y0. The dashed box is what the machine can reach, around the tile being cut. Once the machine is homed, Tiling checks that against X0 Y0 as it is set now, and says how far to move X0 or Y0 when tile 1 would run past the travel.
 
-**Show the steps** plays your tiling in the preview, step by step: each tile cut, the board slid, and the holes put on the pins, probed or found with the bit. It moves nothing on the machine.
+**Show the steps** plays your tiling in the preview, step by step: each tile cut, the board slid, and the holes put on the pins, probed or found with the bit. It moves nothing on the machine. When you open Tiling again for the next tile, a small picture shows the step you are at.
 
 ## Good to know
 
