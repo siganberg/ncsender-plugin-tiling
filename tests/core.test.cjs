@@ -710,13 +710,13 @@ test('how far tile 1 runs past the travel counts its cuts and its holes', () => 
     const p = (a, b) => axis === 'x' ? `X${a / k} Y${b / k}` : `X${b / k} Y${a / k}`;
     const prog = TL.readProgram(`G${k === 1 ? 21 : 20} G90\nG0 Z${5 / k}\nG0 ${p(0, 100)}\nG1 Z${-6 / k} F9\nG1 ${p(2000, 100)}\nG1 ${p(2000, 200)}\nG0 Z${5 / k}\nM30`);
     const pl = TL.plan(prog, Object.assign({}, OPTS, { axis, mode: 'probe', margin: 50 })), end = pl.tiles[0].end * k;
-    // The holes are 25 + 3.175 out from the cuts at 100 and 200.
+    // The holes are 25 + 3.175 out from the cuts at 100 and 200, and the bit goes 1.825 round in them.
     const past = (a, b) => TL.past(TL.area(prog, pl), axis === 'x' ? { x: a, y: b } : { x: b, y: a }), near = (o, l, r, f, b) => { const w = axis === 'x' ? [l, r, f, b] : [f, b, l, r]; ['left', 'right', 'front', 'back'].forEach((n, i) => assert.ok(Math.abs(o[n] - w[i]) < 1e-6, axis + ' ' + n + ': ' + o[n] + ' for ' + w[i])); };
-    near(past([0, end], [71.825, 228.175]), 0, 0, 0, 0);
+    near(past([0, end], [70, 230]), 0, 0, 0, 0);
     // Slid back, every other tile's cuts are in that same stretch.
     pl.tiles.forEach(t => assert.ok(Math.abs((t.start - t.shift) - pl.tiles[0].start) < 1e-9 && Math.abs((t.end - t.shift) - pl.tiles[0].end) < 1e-9));
-    near(past([30, end - 7], [80, 220]), 30, 7, 8.175, 8.175);
-    near(past([-500, 5000], [100, 200]), 0, 0, 28.175, 28.175);
+    near(past([30, end - 7], [80, 220]), 30, 7, 10, 10);
+    near(past([-500, 5000], [100, 200]), 0, 0, 30, 30);
     // The last tile: to where the job ends, no holes of its own.
     const last = TL.area(prog, pl, pl.n - 1), t = pl.tiles[pl.n - 1], o = axis === 'x' ? 'y' : 'x';
     assert.ok(Math.abs(last[axis][0] - (t.start - t.shift) * k) < 1e-6 && Math.abs(last[axis][1] - (2000 - t.shift * k)) < 1e-6 && last[axis][1] <= end + 1e-6, String(last[axis]));
@@ -765,7 +765,7 @@ test('the holes stay beside the job when X0 Y0 is in its middle, and in a tiling
   assert.deepStrictEqual(at(job(0, 0, 300), o), [15, 318.175, 0, 333.175, true]);
   assert.deepStrictEqual(at(job(0, -300, 300), o), [-318.175, -15, -333.175, 0, true]);
   // Far enough in from Y0 already.
-  assert.deepStrictEqual(at(job(0, 40, 300), o), [21.825, 358.175, 6.825, 373.175, false]);
+  assert.deepStrictEqual(at(job(0, 40, 300), o), [21.825, 358.175, 0, 373.175, false]);
   // Each cut is kept clear of by the size of its own bit: 25 mm only where T2 cuts.
   const two = y => TL.readProgram(`G21 G90\nT2 M6\nG0 Z5\nG0 X50 Y${y}\nG1 Z-1 F300\nG1 X1950\nG0 Z5\nT1 M6\nG0 X0 Y0\nG1 Z-6\nG1 X2000\nG1 Y300\nG1 X0\nG1 Y0\nG0 Z5\nM30`);
   const wide = Object.assign({}, o, { mode: 'pins', toolDia: 25, dias: { 1: 6.35, 2: 25 } });
@@ -774,6 +774,87 @@ test('the holes stay beside the job when X0 Y0 is in its middle, and in a tiling
   let g = 'G21 G90\nG0 Z5\nG0 X0 Y0\nG1 Z-1 F300\n'; for (let y = 0; y <= 300; y += 5) g += `G1 Y${y}\nG1 X${(y / 5) % 2 ? 0 : 2000}\n`;
   assert.match(TL.plan(TL.readProgram(g + 'G0 Z5\nM30'), o).error, /no room .* Y0 in the middle/);
   assert.match(TL.plan(job(0, 0, 300), Object.assign({}, o, { mode: 'pins', overlap: 8 })).error, /close to the start of the job\. Use a longer overlap/);
+});
+
+test('a job on both sides of Y0 is not taken for one at the edge, however narrow', () => {
+  const box = (y0, y1, z, t) => `${t || ''}G0 Z5\nG0 X0 Y${y0}\nG1 Z${z || -6} F300\nG1 X2000\nG1 Y${y1}\nG1 X0\nG1 Y${y0}\nG0 Z5\n`, job = g => TL.readProgram('G21 G90\n' + g + 'M30');
+  const o = Object.assign({}, OPTS, { inside: true }), same = (p, q) => { const b = TL.plan(p, Object.assign({}, q, { inside: false })), a = TL.plan(p, q); assert.ok(!a.error, a.error); assert.deepStrictEqual([a.front, a.back, a.moved], [b.front, b.back, false]); };
+  [3, 6, 10, 20, 45].forEach(h => same(job(box(-h, h)), o));
+  same(job('G0 Z5\nG0 X0 Y0\nG1 Z-6 F300\nG1 X2000\nG0 Z5\n'), o);
+  same(job(box(-45, 45, -1, 'T2 M6\n') + box(-45, 45, -6, 'T1 M6\n')), Object.assign({}, o, { toolDia: 25.4, dias: { 1: 6.35, 2: 25.4 } }));
+  // One at the edge with a cut a little over it still is.
+  assert.strictEqual(TL.corner(job(box(-3.175, 63.175)), 6.35).y, 'lo');
+});
+
+test('the two holes are never too close together, and what the bit travels across counts them', () => {
+  const job = (y0, y1) => TL.readProgram(`G21 G90\nG0 Z5\nG0 X0 Y${y0}\nG1 Z-6 F300\nG1 X2000\nG1 Y${y1}\nG1 X0\nG1 Y${y0}\nG0 Z5\nM30`), o = Object.assign({}, OPTS, { inside: true });
+  assert.match(TL.plan(job(0, 10), o).error, /no room .* too close together/);
+  for (let w = 5; w < 200; w += 5) [15, 30, 60].forEach(margin => { const pl = TL.plan(job(0, w), Object.assign({}, o, { margin: Math.max(16, margin) })); if (!pl.error) assert.ok(pl.back - pl.front >= Math.max(40, w / 2), w + ': ' + (pl.back - pl.front)); });
+  // From the cut at Y0 to the far side of the hole behind the job.
+  [30, 60, 100].forEach(margin => { const pl = TL.plan(job(0, 300), Object.assign({}, o, { margin })); assert.ok(pl.moved && Math.abs(pl.across - (pl.back + 5)) < 1e-9, String(pl.across)); });
+  assert.strictEqual(TL.plan(job(0, 300), OPTS).across, 300 + 6.35 + 30 + 10);
+});
+
+test('with room between Y0 and the job the holes go there, not into the job', () => {
+  const o = Object.assign({}, OPTS, { inside: true }), job = (y, s) => TL.readProgram(`G21 G90\nG0 Z5\nG0 X0 Y${y * s}\nG1 Z-6 F300\nG1 X2000\nG1 Y${(y + 300) * s}\nG1 X0\nG1 Y${y * s}\nG0 Z5\nM30`);
+  [[20, 30], [30, 60], [37, 60]].forEach(([y, margin]) => [1, -1].forEach(s => {
+    const pl = TL.plan(job(y, s), Object.assign({}, o, { margin })), at = s > 0 ? pl.front : -pl.back;
+    assert.ok(!pl.error && !pl.moved && Math.abs(at - (y - 3.175) / 2) < 1e-9 && at >= 8, y + ': ' + at);
+  }));
+  assert.ok(TL.plan(job(18, 1), o).moved);
+});
+
+test('no hole is drilled in a piece that is already cut loose', () => {
+  const o = Object.assign({}, OPTS, { inside: true }), box = (x0, y0, x1, y1, z) => `G0 X${x0} Y${y0}\nG1 Z${z} F300\nG1 X${x1}\nG1 Y${y1}\nG1 X${x0}\nG1 Y${y0}\nG0 Z5\n`, job = g => TL.readProgram('G21 G90\nG0 Z5\n' + g + 'M30');
+  const front = (g, q) => { const pl = TL.plan(job(g), Object.assign({}, o, q)); return pl.error || pl.front; };
+  const out = box(0, 0, 1100, 300, -18.2), n = { longest: 575 };
+  // The window ends in tile 1, whose end is at 562.5: cut through it is loose, and the hole at 550 goes past it.
+  assert.ok(front(out + box(510, 3.5, 561.5, 60, -18.2), n) > 60 + 3.175 + 5 + 3 - 1e-6);
+  // Not cut through, or not yet all round, it holds.
+  assert.strictEqual(front(out + box(510, 3.5, 561.5, 60, -12), n), 15);
+  assert.strictEqual(front(out + box(510, 3.5, 590, 60, -18.2), n), 15);
+  // Held by tabs, it holds too.
+  const tabs = 'G0 X510 Y3.5\nG1 Z-18.2 F300\nG1 X561.5\nG1 Y60\nG1 X542\nG1 Z-10\nG1 X530\nG1 Z-18.2\nG1 X510\nG1 Y3.5\nG0 Z5\n';
+  assert.strictEqual(front(out + tabs, n), 15);
+  // Many round parts on a long board, in mm and inches, along X and Y, from either side: every hole is between them.
+  let seed = 11, count = 0;
+  const rnd = (a, b) => { seed = (seed * 16807) % 2147483647; return a + (b - a) * seed / 2147483647; };
+  for (let i = 0; i < 60; i++) {
+    const u = i % 3 ? 1 : 25.4, axis = i % 2 ? 'x' : 'y', s = i & 4 ? -1 : 1, parts = [], mode = ['probe', 'bit', 'pins'][i % 3];
+    for (let k = 0; k < 90; k++) { const c = { a: rnd(80, 1900), b: rnd(75, 400), r: rnd(20, 70) }; if (!parts.some(q => Math.hypot(q.a - c.a, q.b - c.b) < q.r + c.r + 7)) parts.push(c); }
+    const p = (a, b) => axis === 'x' ? `X${(a / u).toFixed(4)} Y${(b * s / u).toFixed(4)}` : `X${(b * s / u).toFixed(4)} Y${(a / u).toFixed(4)}`;
+    let g = `G${u === 1 ? 21 : 20} G90\nG0 Z${5 / u}\nG0 ${p(0, 1)}\nG1 Z${-1 / u} F9\nG1 ${p(3, 1)}\nG0 Z${5 / u}\nG0 ${p(2000, 470)}\nG1 Z${-1 / u}\nG1 ${p(1997, 470)}\nG0 Z${5 / u}\n`;
+    parts.forEach(q => { g += `G0 ${p(q.a - q.r, q.b)}\nG1 Z${-18.3 / u}\nG2 ${p(q.a + q.r, q.b)} R${(q.r / u).toFixed(4)}\nG2 ${p(q.a - q.r, q.b)} R${(q.r / u).toFixed(4)}\nG0 Z${5 / u}\n`; });
+    const prog = TL.readProgram(g + 'M30'), pl = TL.plan(prog, Object.assign({}, o, { axis, mode })); assert.ok(!prog.error, prog.error);
+    if (pl.error) { assert.match(pl.error, /no room|longer overlap/); continue; }
+    count++; assert.ok(pl.moved);
+    const half = (mode === 'bit' ? 6.35 : 10) / 2;
+    pl.tiles.forEach(t => t.holes.forEach(h => parts.forEach(q => {
+      const d = Math.hypot(h[pl.axis] * u - q.a, h[pl.other] * u * s - q.b);
+      if (q.a + q.r <= t.end * u) assert.ok(d >= q.r + 3.175 + half + 3 - 0.02, i + ': a hole in a loose part');
+      else assert.ok(Math.abs(d - q.r) >= 3.175 + half + 3 - 0.02, i + ': a hole in a cut');
+    })));
+  }
+  assert.ok(count > 25, String(count));
+});
+
+test('each tile is measured by its own cuts, and from where the board was found', () => {
+  // 600 deep up to X600, 200 deep from there on.
+  const prog = TL.readProgram('G21 G90 G55\nG0 Z5\nG0 X0 Y0\nG1 Z-6 F300\nG1 X2000\nG1 Y200\nG1 X600\nG1 Y600\nG1 X0\nG1 Y0\nG0 Z5\nM30'), pl = TL.plan(prog, Object.assign({}, OPTS, { inside: true })), end = pl.n - 1;
+  assert.strictEqual(prog.wcs, 'G55');
+  assert.deepStrictEqual(TL.area(prog, pl, end).y, [0, 200]);
+  assert.ok(TL.area(prog, pl, 0).y[1] > 600);
+  const T = TL.slide(pl, end), at = TL.area(prog, pl, end, Object.assign({}, T, { ty: 30 }));
+  at.y.concat(at.x).forEach((v, i) => assert.ok(Math.abs(v - [30, 230, ...TL.area(prog, pl, end).x][i]) < 1e-9));
+  // Turned, its far corners reach further.
+  const th = 0.02, turned = TL.area(prog, pl, end, { c: Math.cos(th), s: Math.sin(th), tx: T.tx, ty: 0 });
+  assert.ok(Math.abs(turned.y[1] - (2000 * Math.sin(th) + 200 * Math.cos(th))) < 1e-6);
+});
+
+test('drilled points are drawn and played, each in one tile', () => {
+  const prog = TL.readProgram('G21 G90\nG0 Z5\n' + Array.from({ length: 21 }, (_, i) => `G81 X${i * 100} Y${i % 2 ? 250 : 20} Z-10 R2 F200`).join('\n') + '\nG80\nM30'), pl = TL.plan(prog, OPTS);
+  assert.strictEqual(prog.strokes.length, 21);
+  assert.strictEqual(pl.tiles.reduce((n, t) => n + TL.cutPath(prog.strokes, pl, t.k).length, 0), 21);
 });
 
 test('with a corner zero the board is drawn from it', () => {
