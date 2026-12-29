@@ -696,6 +696,28 @@ test('where the holes land on the board is measured from the holes the tiles dri
   })));
 });
 
+test('what the machine reaches follows the home corner and the work offset', () => {
+  const at = (home, x, y) => TL.reach({ x: 800, y: 1200, home, wco: { x, y } });
+  assert.deepStrictEqual(at('front-left', 300, 400), { x: [-300, 500], y: [-400, 800] });
+  assert.deepStrictEqual(at('back-left', 300, -400), { x: [-300, 500], y: [-800, 400] });
+  assert.deepStrictEqual(at(undefined, 300, -400), at('back-left', 300, -400));
+  assert.deepStrictEqual(at('back-right', -300, -400), { x: [-500, 300], y: [-800, 400] });
+  assert.deepStrictEqual(at('front-right', -300, 400), { x: [-500, 300], y: [-400, 800] });
+});
+
+test('how far tile 1 runs past the travel counts its cuts and its holes', () => {
+  ['x', 'y'].forEach(axis => [1, 25.4].forEach(k => {
+    const p = (a, b) => axis === 'x' ? `X${a / k} Y${b / k}` : `X${b / k} Y${a / k}`;
+    const prog = TL.readProgram(`G${k === 1 ? 21 : 20} G90\nG0 Z${5 / k}\nG0 ${p(0, 100)}\nG1 Z${-6 / k} F9\nG1 ${p(2000, 100)}\nG1 ${p(2000, 200)}\nG0 Z${5 / k}\nM30`);
+    const pl = TL.plan(prog, Object.assign({}, OPTS, { axis, mode: 'probe', margin: 50 })), end = pl.tiles[0].end * k;
+    // The holes are 25 + 3.175 out from the cuts at 100 and 200.
+    const past = (a, b) => TL.past(prog, pl, axis === 'x' ? { x: a, y: b } : { x: b, y: a }), near = (o, l, r, f, b) => { const w = axis === 'x' ? [l, r, f, b] : [f, b, l, r]; ['left', 'right', 'front', 'back'].forEach((n, i) => assert.ok(Math.abs(o[n] - w[i]) < 1e-6, axis + ' ' + n + ': ' + o[n] + ' for ' + w[i])); };
+    near(past([0, end], [71.825, 228.175]), 0, 0, 0, 0);
+    near(past([30, end - 7], [80, 220]), 30, 7, 8.175, 8.175);
+    near(past([-500, 5000], [100, 200]), 0, 0, 28.175, 28.175);
+  }));
+});
+
 test('a job that fits needs one tile', () => {
   const prog = TL.readProgram('G21 G90\nG0 Z5\nG0 X0 Y0\nG1 Z-1 F100\nG1 X500 F1000\nG0 Z5\nM30');
   assert.strictEqual(TL.plan(prog, OPTS).n, 1);
