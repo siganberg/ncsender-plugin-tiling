@@ -19,7 +19,7 @@ Tiling cuts a job that is bigger than your machine in pieces. The program is spl
 
 **Overlap** is cut by both tiles on either side of a seam, so the two halves join cleanly. **Waste margin** is the strip of material kept beside the design for the locator holes. The material needs to be that much wider on both sides. The strip must be scrap: the holes are drilled in the middle of it. If the piece you are making is wider than what the program cuts, cut it from a wider board and put its outline in the same program, so the margin is measured from the outline.
 
-The program doesn't say how big the board is, so the preview shows the cut with its waste margin. Press **Board size** and set the board, and where X0 Y0 is on it (or that the cut is in its middle), to see the real board and where the holes land. Tiling stops you when a hole would miss the board, and tells you when the holes are far in from its edge.
+The program doesn't say how big the board is, so the preview shows the cut with its waste margin. Press **Set board size** to see your board and where the locator holes land on it. The cut is taken to be in the middle: if it isn't, set how far it is from the left edge (from the front edge when you split along X). Tiling stops you when a hole would miss the board, and points it out when the holes are well inside it.
 
 ## Good to know
 

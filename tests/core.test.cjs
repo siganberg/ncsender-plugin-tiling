@@ -656,47 +656,38 @@ test('random programs: every tile is safe, its holes are drilled by the named bi
   }
 });
 
-test('the board lies where the work zero says, else where the cuts fit', () => {
-  // A slot down the middle of a 600 x 2400 mm board, zeroed on the corner, then on the centre.
-  const slot = (x, y) => TL.readProgram(`G21 G90\nG0 Z5\nG0 X${x} Y${y}\nG1 Z-6 F300\nG1 X${x + 136} Y${y + 2400} F1500\nG0 Z5\nM30`);
-  const corner = TL.board(slot(232, 0), { x: 600, y: 2400 }), centre = TL.board(slot(-68, -1200), { x: 600, y: 2400 });
-  assert.deepStrictEqual([corner.x, corner.y, corner.at, corner.over], [[0, 600], [0, 2400], { x: 'lo', y: 'lo' }, 0]);
-  assert.deepStrictEqual([centre.x, centre.y, centre.at], [[-300, 300], [-1200, 1200], { x: 'mid', y: 'mid' }]);
-  assert.deepStrictEqual(TL.board(slot(-400, -2400), { x: 600, y: 2400 }).at, { x: 'hi', y: 'hi' });
-  // What the user says goes, and how far the cuts then run off is told.
-  const said = TL.board(slot(232, 0), { x: 600, y: 2400, at: { x: 'mid', y: 'lo' } });
-  assert.deepStrictEqual([said.x, said.over], [[-300, 300], 68]);
-  // Zeroed on the design's own corner, with scrap all round: no corner of the board is right.
-  const own = slot(0, 0), pad = { x: 30, y: -25 };
-  const mid = TL.board(own, { x: 600, y: 2500, pad });
-  assert.deepStrictEqual([mid.at, mid.x, mid.y, mid.over], ['cut', [-232, 368], [-50, 2450], 0]);
-  assert.deepStrictEqual(TL.board(own, { x: 600, y: 2500 }).at, { x: 'lo', y: 'lo' }, 'without scrap to leave');
-  assert.deepStrictEqual(TL.board(slot(232, -20), { x: 600, y: 2400, pad }).at, { x: 'lo', y: 'lo' }, 'a cut that runs out over the end');
-  assert.deepStrictEqual(TL.board(slot(232, 0), { x: 600, y: 2400, at: 'cut' }).x, [0, 600]);
-  assert.deepStrictEqual(TL.board(slot(500, 0), { x: 600, y: 2400, at: { x: 'lo', y: 'lo' } }).over, 36);
-  // One side alone, or none.
-  assert.strictEqual(TL.board(slot(232, 0), { x: 600, y: null }).y, null);
-  assert.deepStrictEqual([TL.board(slot(232, 0), {}).x, TL.board(slot(232, 0), {}).over], [null, 0]);
-  const inch = TL.readProgram('G20 G90\nG0 Z0.2\nG0 X9 Y0\nG1 Z-0.2 F9\nG1 X14 Y96\nG0 Z0.2\nM30');
-  assert.deepStrictEqual(TL.board(inch, { x: 23.5 * 25.4, y: 96 * 25.4 }).x.map(v => +v.toFixed(6)), [0, 23.5]);
-  const off = TL.board(inch, { x: 20 * 25.4, y: 90 * 25.4, at: { x: 'mid', y: 'lo' } });
-  assert.deepStrictEqual([off.x.map(v => +v.toFixed(6)), +off.over.toFixed(6)], [[-10, 10], 152.4]);
-  // Right across, but no end of it fits along: the cut is in the middle both ways.
-  assert.strictEqual(TL.board(inch, { x: 23.5 * 25.4, y: 90 * 25.4 }).at, 'cut');
+test('the board lies around the cut: in the middle, or as far from its edge as told', () => {
+  const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-9, a + ' for ' + b));
+  [[21, 1], [20, 25.4]].forEach(([g, k]) => {
+    // A cut from 240 to 360 and 10 to 2010, with a 6 mm bit.
+    const prog = TL.readProgram(`G${g} G90\nG0 Z${5 / k}\nG0 X${240 / k} Y${10 / k}\nG1 Z${-6 / k} F9\nG1 X${360 / k} Y${2010 / k}\nG0 Z${5 / k}\nM30`);
+    const at = o => TL.board(prog, Object.assign({ dia: 6 }, o));
+    near(at({ x: 600, y: 2100 }).x, [0 / k, 600 / k]); near(at({ x: 600, y: 2100 }).y, [-40 / k, 2060 / k]);
+    near(at({ x: 600, from: { x: 20, y: null } }).x, [(240 - 3 - 20) / k, (240 - 3 - 20 + 600) / k]);
+    near(at({ x: 600, from: { x: 0 } }).x, [237 / k, 837 / k]);
+    near(at({ x: 600, from: { x: -5 } }).x, [242 / k, 842 / k]);
+    assert.strictEqual(at({ x: 600, y: null }).y, null);
+    assert.deepStrictEqual(at({ x: null, y: null, from: { x: 5, y: 5 } }), { x: null, y: null });
+  });
 });
 
 test('where the holes land on the board is measured from the holes the tiles drill', () => {
   ['x', 'y'].forEach(axis => ['pins', 'probe', 'bit'].forEach(mode => [1, 25.4].forEach(k => {
-    // Cuts from 100 to 200 across, on a board from 0 to 500: holes 50/2 + 3.175 out from the cut's path.
-    const p = (a, b) => axis === 'x' ? `X${a / k} Y${b / k}` : `X${b / k} Y${a / k}`;
+    // Cuts from 100 to 200 across and 0 to 2000 along: the holes are 25 + 3.175 out from them.
+    const p = (a, b) => axis === 'x' ? `X${a / k} Y${b / k}` : `X${b / k} Y${a / k}`, size = (a, b) => axis === 'x' ? { x: a, y: b } : { x: b, y: a };
     const prog = TL.readProgram(`G${k === 1 ? 21 : 20} G90\nG0 Z${5 / k}\nG0 ${p(0, 100)}\nG1 Z${-6 / k} F9\nG1 ${p(2000, 100)}\nG1 ${p(2000, 200)}\nG0 Z${5 / k}\nM30`);
-    const pl = TL.plan(prog, Object.assign({}, OPTS, { axis, mode, margin: 50, pinDepth: 10 })), size = (a, b) => axis === 'x' ? { x: a, y: b } : { x: b, y: a };
-    const on = b => TL.holesOn(prog, pl, TL.board(prog, Object.assign({ at: { x: 'lo', y: 'lo' } }, b))), r = pl.tiles[0].hole * k / 2, near = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-6, m + ': ' + a + ' for ' + b);
-    near(on(size(2000, 500)).inset, 300 - 28.175, 'inset'); near(on(size(2000, 500)).edge, Math.min(mode === 'pins' ? 12.5 : 1e9, 100 - 28.175) - r, 'edge');
-    near(on(size(2000, 230)).edge, Math.min(mode === 'pins' ? 12.5 : 1e9, 30 - 28.175) - r, 'at the edge');
-    assert.ok(on(size(2000, 220)).edge < 0, 'off the board');
-    assert.ok(on(size(700, null)).edge < 0, 'a board too short');
-    assert.deepStrictEqual(on({}), { edge: Infinity, inset: 0 });
+    const pl = TL.plan(prog, Object.assign({}, OPTS, { axis, mode, margin: 50, pinDepth: 10 })), r = pl.tiles[0].hole * k / 2;
+    const on = (b, from) => TL.holesOn(prog, pl, TL.board(prog, Object.assign({ dia: 6.35, from: size(null, from) }, b))), near = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-6, m + ': ' + a + ' for ' + b);
+    // In the middle of a 500 wide board: 200 beside the cut on both sides.
+    near(on(size(2000, 500)).inset, 200 - 28.175, 'inset'); near(on(size(2000, 500)).across, 200 - 28.175 - r, 'across');
+    // 40 in from the edge: 40 - 25 left at that side, the rest at the other.
+    near(on(size(2000, 500), 40).across, 40 - 25 - r, 'near side'); near(on(size(2000, 500), 40).inset, 500 - 40 - 106.35 - 25, 'far side');
+    assert.ok(on(size(2000, 500), 20).across < 0, 'misses the board');
+    assert.ok(on(size(2000, 140)).across < 0, 'a board too narrow');
+    if (mode === 'pins') near(on(size(2000, 500)).along, 12.5 - r, 'the pin holes at the end');
+    assert.ok(on(size(600, 500)).along < 0 && on(size(600, 500)).across > 0, 'a board too short');
+    assert.deepStrictEqual(on({}), { across: Infinity, along: Infinity, inset: 0 });
+    assert.strictEqual(on(size(2000, null)).across, Infinity);
   })));
 });
 
