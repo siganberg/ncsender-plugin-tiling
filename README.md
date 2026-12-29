@@ -17,12 +17,22 @@ Tiling cuts a job that is bigger than your machine in pieces. The program is spl
 
 ![The next tile: slide, find the holes, load](docs/screenshots/next-tile.png)
 
-**Overlap** is cut by both tiles on either side of a seam, so the two halves join cleanly. **Waste margin** is the strip of material kept beside the design for the locator holes. The material needs to be that much wider on both sides.
+**Overlap** is cut by both tiles on either side of a seam, so the two halves join cleanly. **Waste margin** is the strip of material kept beside the design for the locator holes. The material needs to be that much wider on both sides. The strip must be scrap: the holes are drilled in the middle of it. If the piece you are making is wider than what the program cuts, cut it from a wider board and put its outline in the same program, so the margin is measured from the outline.
+
+When X0 or Y0 is at an edge of the job, it is taken as the edge of the board, and no hole is drilled past it. The holes on that side go between the edge and the job when there is room, else inside the job: at least 3 mm clear of every cut, and not in a piece that is already cut loose. Check in the preview that they are in scrap: a bigger waste margin moves them further in. To keep the holes beside the job, make the program with X0 Y0 in the middle of it and use a wider board.
+
+The program doesn't say how big the board is, so the preview shows the cut with its waste margin. Press **Set board size** to see your board and where the locator holes land on it. With X0 Y0 at a corner of the job, that is the corner of the board. Else the cut is drawn at the board's front left corner, so what is left over stays in one piece: if you put it elsewhere, set the space left of it and in front of it. This only changes the preview and its checks: on the machine the cut goes where you set X0 Y0, and the panel says where that is on the board. Tiling stops you when a hole would miss the board as drawn or the cut is far too long for it, and points it out when the holes are well inside the board.
+
+The preview marks X0 Y0. Once the machine is homed, the dashed box is what it can reach with X0 Y0 as it is set now. What would be cut outside it is red, and Tiling says how far it runs past, and on which side. Tiling doesn't change X0 Y0. A program that sets its own workspace, such as G55, is measured from there, so select that workspace in ncSender first.
+
+**Show the steps** plays your tiling in the preview, step by step: each tile cut, the board slid, and the holes put on the pins, probed or found with the bit. It moves nothing on the machine. When you open Tiling again for the next tile, a small picture shows the step you are at.
+
+![Show the steps: tile 2 is cut](docs/screenshots/steps.png)
 
 ## Good to know
 
 - The locator holes are drilled by the bit each tile ends with, right after its last cut. A hole wider than the bit is bored with a helix, in rings when it is much wider. End the program with a straight bit: a V-bit, a chamfer bit or a thread mill can't drill them and is refused, a drill can't widen a hole and a surfacing bit can't plunge.
-- Holes for the probe and for the bit are 6 mm deep, or as deep as a thinner board. Holes for dowel pins go through the board and **Pin depth** (10 mm or 3/8 in by default) into the spoilboard.
+- Holes for the probe and for the bit are 6 mm deep, or as deep as a thinner board. Holes for dowel pins go through the board and **Pin depth** (10 mm or 3/8 in by default) into the spoilboard. The pins must not stand out of the top of the board, or the bit can hit them.
 - **Material thickness** starts at the program's deepest cut, for each program. Measure the board and set it: a pocket or engraving is not as deep as the board, and the pin holes would stop short of the spoilboard.
 - Bit in the hole needs a bit of 3 mm or more. No position is taken while ncSender reports the spindle running. It can't see a router switched by hand: switch it off yourself first.
 - If much of the cutting is well above Z0 and nothing goes more than 1.5 mm below it, Tiling asks whether Z0 is on top of the material. With Z0 on the spoilboard the tiles would come out wrong.
