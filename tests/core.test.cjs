@@ -717,6 +717,10 @@ test('how far tile 1 runs past the travel counts its cuts and its holes', () => 
     pl.tiles.forEach(t => assert.ok(Math.abs((t.start - t.shift) - pl.tiles[0].start) < 1e-9 && Math.abs((t.end - t.shift) - pl.tiles[0].end) < 1e-9));
     near(past([30, end - 7], [80, 220]), 30, 7, 8.175, 8.175);
     near(past([-500, 5000], [100, 200]), 0, 0, 28.175, 28.175);
+    // The last tile: to where the job ends, no holes of its own.
+    const last = TL.area(prog, pl, pl.n - 1), t = pl.tiles[pl.n - 1], o = axis === 'x' ? 'y' : 'x';
+    assert.ok(Math.abs(last[axis][0] - (t.start - t.shift) * k) < 1e-6 && Math.abs(last[axis][1] - (2000 - t.shift * k)) < 1e-6 && last[axis][1] <= end + 1e-6, String(last[axis]));
+    assert.ok(Math.abs(last[o][0] - 100) < 1e-6 && Math.abs(last[o][1] - 200) < 1e-6, String(last[o]));
   }));
 });
 

@@ -91,6 +91,7 @@
   #tl-root .tl-rule { height: 1px; background: var(--tl-line); flex: none; }
   #tl-root .tl-mini { flex: none; border-radius: 12px; background: var(--color-surface-muted); border: 1px solid var(--tl-line); padding: 8px; display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
   #tl-root .tl-mini #tl-svg { flex: none; height: 200px; cursor: default; touch-action: auto; }
+  #tl-root .tl-mini .tl-past { color: var(--tl-bad); }
   #tl-root .tl-mini p { font-size: 13px; font-weight: 600; text-align: center; }
   #tl-root .tl-tiles { width: clamp(240px, 24%, 300px); flex: none; display: flex; flex-direction: column; gap: 8px; }
   #tl-root .tl-tiles h3 { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--color-text-secondary); }
@@ -544,11 +545,12 @@
       return { x: [x - o.wco.x, x - o.wco.x + o.x], y: [y - o.wco.y, y - o.wco.y + o.y] };
     }
 
-    /** Where the bit goes in tile 1, its cuts and its holes (mm): { x: [from, to], y }. The later tiles slide to the same place. */
-    function area(prog, pl) {
-      var u = prog.u, t = pl.tiles[0], b = { x: [prog.x0, prog.x1], y: [prog.y0, prog.y1] };
-      b[pl.axis][1] = Math.min(b[pl.axis][1], t.end);
-      t.holes.forEach(function (h) { ['x', 'y'].forEach(function (a) { b[a] = [Math.min(b[a][0], h[a]), Math.max(b[a][1], h[a])]; }); });
+    /** Where the bit goes in tile k (the first when left out), its cuts and its holes (mm), with the board slid: { x: [from, to], y }. */
+    function area(prog, pl, k) {
+      var u = prog.u, a = pl.axis, t = pl.tiles[k || 0], slid = t.shift, b = { x: [prog.x0, prog.x1], y: [prog.y0, prog.y1] };
+      b[a] = [k ? Math.max(b[a][0], t.start) : b[a][0], Math.min(b[a][1], t.end)];
+      t.holes.forEach(function (h) { ['x', 'y'].forEach(function (c) { b[c] = [Math.min(b[c][0], h[c]), Math.max(b[c][1], h[c])]; }); });
+      b[a] = [b[a][0] - slid, b[a][1] - slid];
       return { x: [b.x[0] * u, b.x[1] * u], y: [b.y[0] * u, b.y[1] * u] };
     }
 
@@ -960,6 +962,11 @@
     // A bit that is outside it says machine 0,0 is somewhere else.
     return px < r.x[0] - 5 || px > r.x[1] + 5 || py < r.y[0] - 5 || py > r.y[1] + 5 ? null : r;
   }
+  /** How far tile k runs past the travel with X0 Y0 as it is set now, and where, or ''. */
+  function beyond(p, k) {
+    var at = reach(), off = at ? TL.past(TL.area(prog, p, k), at) : {}, where = { left: 'on the left', right: 'on the right', front: 'at the front', back: 'at the back' };
+    return Object.keys(where).filter(function (w) { return off[w] > 0.5; }).map(function (w) { return len(off[w]) + ' ' + where[w]; }).join(' and ');
+  }
   /** What the preview takes from the machine. */
   function placed() { return [ms.homed, ms.maxTravelX, ms.maxTravelY, ms.WCO, !!reach()].join('|'); }
   function longestMax() { var t = travel(cfg.axis); return t ? Math.max(100, Math.floor(t - dias.widest - 10)) : null; }
@@ -1032,6 +1039,11 @@
     dro();
     // X0 Y0 set anew, or the machine homed: shown at once, unless a box is being typed in.
     if ($('make') && !busy && !pressed && !waiting && drawn !== placed() && !(root.contains(document.activeElement) && /INPUT/.test(document.activeElement.tagName))) setup();
+    // Only the picture: the jog controls beside it may be held down.
+    else if ($('mini') && !busy && !pressed && drawn !== placed()) {
+      var fit = found.front && found.back ? fitted() : null;
+      $('mini').outerHTML = miniSteps(fit && !fit.error); wireSteps(); stepNow(); run();
+    }
   }
   function onMessage(e) {
     if (!alive()) { window.removeEventListener('message', onMessage); return; }
@@ -1108,17 +1120,23 @@
     o.push('</g>');
     var t = travel(a), t2 = travel(a === 'x' ? 'y' : 'x');
     if (t) {
-      // Around tile 1, where every tile is cut: as X0 Y0 is set now when that will do, else with the tile in its middle.
-      var at = reach(), spot = TL.area(prog, p), off = at && TL.past(spot, at), asSet = !!at;
-      var span = function (b, size, low, high) {
-        if (at && off[low] <= 0.5 && off[high] <= 0.5) return at[b][0] / u;
-        asSet = false;
-        return (spot[b][0] + spot[b][1] - size) / 2 / u;
-      };
+      // Where X0 Y0 as set now has it, with what the bit can't reach in red. X0 Y0 is the user's: it is never drawn
+      // anywhere else. Not known: around tile 1, as every tile is cut in the same place.
+      var at = reach(), spot = TL.area(prog, p);
       var tw = (travel('x') || spot.x[1] - spot.x[0]) / u, th = (travel('y') || spot.y[1] - spot.y[0]) / u;
-      var sx = span('x', tw * u, 'left', 'right'), sy = span('y', th * u, 'front', 'back');
+      var sx = at ? at.x[0] / u : ((spot.x[0] + spot.x[1]) / u - tw) / 2, sy = at ? at.y[0] / u : ((spot.y[0] + spot.y[1]) / u - th) / 2;
+      // The last tile can be shorter than the others.
+      (at ? play ? [0, p.n - 1] : [0] : []).forEach(function (i) {
+        var b = TL.area(prog, p, i), off = TL.past(b, at), red = function (x0, y0, x1, y1) { o.push(rect(x0 / u, y0 / u, x1 / u, y1 / u, 'class="tl-out" fill="var(--tl-bad)" opacity="0.45"')); };
+        o.push('<g data-out="' + (i ? 'last' : 'other') + '">');
+        if (off.left > 0.5) red(b.x[0], b.y[0], Math.min(b.x[1], at.x[0]), b.y[1]);
+        if (off.right > 0.5) red(Math.max(b.x[0], at.x[1]), b.y[0], b.x[1], b.y[1]);
+        if (off.front > 0.5) red(b.x[0], b.y[0], b.x[1], Math.min(b.y[1], at.y[0]));
+        if (off.back > 0.5) red(b.x[0], Math.max(b.y[0], at.y[1]), b.x[1], b.y[1]);
+        o.push('</g>');
+      });
       o.push('<rect x="' + (X(sx) - 3).toFixed(1) + '" y="' + (Y(sy + th) - 3).toFixed(1) + '" width="' + (tw * k + 6).toFixed(1) + '" height="' + (th * k + 6).toFixed(1) + '" fill="none" stroke="var(--tl-travel)" stroke-width="1.6" stroke-dasharray="6 4"/>');
-      if (!small) o.push('<text x="' + X(sx).toFixed(1) + '" y="' + (Y(sy + th) - 10).toFixed(1) + '" font-size="13" style="fill:var(--tl-travel)">Machine travel ' + show(t) + (t2 ? ' × ' + show(t2) : '') + ' ' + unit + (asSet ? '' : at ? ', once X0 Y0 is set' : ' (size only)') + '</text>');
+      if (!small) o.push('<text x="' + X(sx).toFixed(1) + '" y="' + (Y(sy + th) - 10).toFixed(1) + '" font-size="13" style="fill:var(--tl-travel)">Machine travel ' + show(t) + (t2 ? ' × ' + show(t2) : '') + ' ' + unit + (!at ? ' (size only)' : play ? '' : ' · X0 Y0 now at ' + show(-at.x[0]) + ', ' + show(-at.y[0])) + '</text>');
       ext(X(sx) - 3, Y(sy + th) - 26, X(sx) + tw * k + 3, Y(sy) + 3);
     }
     // X0 Y0 of tile 1, with the ways X and Y go.
@@ -1203,7 +1221,7 @@
   function icon(d) { return '<svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true"><path d="' + d + '"/></svg>'; }
   function stepText(st) {
     var next = 'tile ' + (st.k + 1), last = st.k === pl.n - 1, pins = (made || cfg).mode === 'pins';
-    if (st.do === 'zero') return 'Clamp the board and set X0 Y0 ' + (zeroAt() || 'as for the original program.');
+    if (st.do === 'zero') return 'Clamp the board and set X0 Y0 ' + (zeroAt() || 'as for the original program.') + (beyond(pl) ? ' As set now, tile 1 runs past the machine\'s travel: ' + beyond(pl) + '.' : '');
     if (st.do === 'cut') return 'Run ' + next + '. It cuts its part of the job' + (last ? ', and that is all of it.' : pins && !st.k ? ', then drills two locator holes at its end and two pin holes at its start.' : ', then drills two locator holes at its end.');
     if (st.do === 'slide') return (pins ? 'Lift the board' : 'Unclamp the board') + ' and slide it ' + len(pl.step * prog.u) + (pl.axis === 'x' ? ' to the left.' : ' toward the front.');
     return pins ? (st.k === 1 ? 'Put dowel pins in the two pin holes in the spoilboard. Lower' : 'Lower') + ' the board so its last holes drop onto the pins, and clamp it.'
@@ -1220,10 +1238,11 @@
       : ready ? [at('cut')] : finding ? [at('find')] : [at('slide'), at('find')];
     // Both found but not fitting: both again.
     var hole = !finding || ready || (!seeking && found.front && found.back) ? undefined : seeking ? +(seeking === 'back') : found.front ? 1 : 0, key = list.join() + '|' + hole;
+    drawn = placed();
     if (play) cancelAnimationFrame(play.frame);
     if (!play || !play.small || play.key !== key) play = { small: true, key: key, list: list, i: list[0], f: 0, going: true };
     play.hole = hole;
-    return '<div class="tl-mini" id="tl-mini">' + previewSvg(pl) + '<p id="tl-step"></p></div>';
+    return '<div class="tl-mini" id="tl-mini">' + previewSvg(pl) + '<p id="tl-step"></p>' + (beyond(pl, sel) ? '<p class="tl-past">Past the machine\'s travel: ' + beyond(pl, sel) + '</p>' : '') + '</div>';
   }
   function wireSteps() { play.steps = TL.steps(pl); play.strokes = thin(prog.strokes, 1500); play.paths = []; play.done = []; }
   /** Under the preview: the button that plays the steps, or what steers them. */
@@ -1238,8 +1257,10 @@
     var part = function (from, to) { var v = Math.min(1, Math.max(0, (f - from) / (to - from))); return v * v * (3 - 2 * v); };
     var slid = (st.do === 'slide' ? st.k - 1 + part(0.15, 0.85) : st.k) * pl.step * play.k;
     var move = 'translate(' + (a === 'x' ? -slid.toFixed(1) + ' 0' : '0 ' + slid.toFixed(1)) + ')';
+    svg.querySelectorAll('[data-out]').forEach(function (g) { g.style.display = (g.dataset.out === 'last') === (st.k === pl.n - 1) ? '' : 'none'; });
     $('moves').setAttribute('transform', move);
-    if (play.small) $('zero').style.display = st.do === 'zero' ? '' : 'none';
+    // Small, the words would lie on the holes.
+    if (play.small) $('zero').querySelector('text').style.display = st.do === 'zero' ? '' : 'none';
     // What is cut: whole tiles before this one, and this one as far as it has got.
     var cuts = function (k) { return k < st.k || (k === st.k && st.do === 'cut'); };
     svg.querySelectorAll('[data-tile-of]').forEach(function (e) { e.setAttribute('opacity', cuts(+e.dataset.tileOf) ? 0.9 : 0.25); });
@@ -1407,9 +1428,7 @@
       var warn = [];
       // A snug board leaves the holes half the margin in from its edge.
       if (on && on.inset > Math.max(60, cfg.margin / 2 + 15)) loud.push('The locator holes are well inside the board. Make sure they are in scrap, not in your finished piece.');
-      var at = reach(), off = at ? TL.past(TL.area(prog, p), at) : {}, ways = { left: ['X0', 'to the right'], right: ['X0', 'to the left'], front: ['Y0', 'toward the back'], back: ['Y0', 'toward the front'] };
-      var far = Object.keys(ways).filter(function (k) { return off[k] > 0.5; });
-      if (far.length) loud.push('With X0 Y0 as set now, tile 1 would run past the machine\'s travel. Before you run it, move ' + far.map(function (k) { return ways[k][0] + ' at least ' + len(off[k]) + ' ' + ways[k][1]; }).join(' and ') + '.');
+      if (beyond(p)) loud.push('With X0 Y0 as set now, tile 1 runs past the machine\'s travel (in red): ' + beyond(p) + '.');
       if (over > Math.max(25, dias.widest * 3)) loud.push(tooLong + '.');
       if (cfg.mode === 'pins' && !cfg.thickness) warn.push('Material thickness is taken from the program\'s deepest cut, not the board. Measure the board and set it, or the pin holes may stop short of the spoilboard.');
       else if (cfg.mode === 'pins' && deepest > cfg.thickness + 2) warn.push('The program cuts ' + len(deepest) + ' deep, more than the Material thickness. Check it, or the pin holes may stop short of the spoilboard.');

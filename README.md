@@ -21,7 +21,7 @@ Tiling cuts a job that is bigger than your machine in pieces. The program is spl
 
 The program doesn't say how big the board is, so the preview shows the cut with its waste margin. Press **Set board size** to see your board and where the locator holes land on it. The cut is drawn at the board's front left corner, so what is left over stays in one piece: if you put it elsewhere, set the space left of it and in front of it. This only changes the preview and its checks: on the machine the cut goes where you set X0 Y0, and the panel says where that is on the board. Tiling stops you when a hole would miss the board as drawn or the cut is far too long for it, and points it out when the holes are well inside the board.
 
-The preview marks X0 Y0. The dashed box is what the machine can reach, around the tile being cut. Once the machine is homed, Tiling checks that against X0 Y0 as it is set now, and says how far to move X0 or Y0 when tile 1 would run past the travel.
+The preview marks X0 Y0. Once the machine is homed, the dashed box is what it can reach with X0 Y0 as it is set now. What would be cut outside it is red, and Tiling says how far it runs past, and on which side. Tiling doesn't change X0 Y0.
 
 **Show the steps** plays your tiling in the preview, step by step: each tile cut, the board slid, and the holes put on the pins, probed or found with the bit. It moves nothing on the machine. When you open Tiling again for the next tile, a small picture shows the step you are at.
 
