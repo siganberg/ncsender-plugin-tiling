@@ -711,8 +711,10 @@ test('how far tile 1 runs past the travel counts its cuts and its holes', () => 
     const prog = TL.readProgram(`G${k === 1 ? 21 : 20} G90\nG0 Z${5 / k}\nG0 ${p(0, 100)}\nG1 Z${-6 / k} F9\nG1 ${p(2000, 100)}\nG1 ${p(2000, 200)}\nG0 Z${5 / k}\nM30`);
     const pl = TL.plan(prog, Object.assign({}, OPTS, { axis, mode: 'probe', margin: 50 })), end = pl.tiles[0].end * k;
     // The holes are 25 + 3.175 out from the cuts at 100 and 200.
-    const past = (a, b) => TL.past(prog, pl, axis === 'x' ? { x: a, y: b } : { x: b, y: a }), near = (o, l, r, f, b) => { const w = axis === 'x' ? [l, r, f, b] : [f, b, l, r]; ['left', 'right', 'front', 'back'].forEach((n, i) => assert.ok(Math.abs(o[n] - w[i]) < 1e-6, axis + ' ' + n + ': ' + o[n] + ' for ' + w[i])); };
+    const past = (a, b) => TL.past(TL.area(prog, pl), axis === 'x' ? { x: a, y: b } : { x: b, y: a }), near = (o, l, r, f, b) => { const w = axis === 'x' ? [l, r, f, b] : [f, b, l, r]; ['left', 'right', 'front', 'back'].forEach((n, i) => assert.ok(Math.abs(o[n] - w[i]) < 1e-6, axis + ' ' + n + ': ' + o[n] + ' for ' + w[i])); };
     near(past([0, end], [71.825, 228.175]), 0, 0, 0, 0);
+    // Slid back, every other tile's cuts are in that same stretch.
+    pl.tiles.forEach(t => assert.ok(Math.abs((t.start - t.shift) - pl.tiles[0].start) < 1e-9 && Math.abs((t.end - t.shift) - pl.tiles[0].end) < 1e-9));
     near(past([30, end - 7], [80, 220]), 30, 7, 8.175, 8.175);
     near(past([-500, 5000], [100, 200]), 0, 0, 28.175, 28.175);
   }));
