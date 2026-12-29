@@ -683,6 +683,7 @@ test('where the holes land on the board is measured from the holes the tiles dri
     // 40 in from the edge: 40 - 25 left at that side, the rest at the other.
     near(on(size(2000, 500), 40).across, 40 - 25 - r, 'near side'); near(on(size(2000, 500), 40).inset, 500 - 40 - 106.35 - 25, 'far side');
     assert.ok(on(size(2000, 500), 20).across < 0, 'misses the board');
+    near(on(size(2000, 500), 360).across, 500 - 360 - 106.35 - 25 - r, 'near the far edge'); assert.ok(on(size(2000, 500), 380).across < 0, 'misses it at the far edge');
     assert.ok(on(size(2000, 140)).across < 0, 'a board too narrow');
     if (mode === 'pins') near(on(size(2000, 500)).along, 12.5 - r, 'the pin holes at the end');
     assert.ok(on(size(600, 500)).along < 0 && on(size(600, 500)).across > 0, 'a board too short');
