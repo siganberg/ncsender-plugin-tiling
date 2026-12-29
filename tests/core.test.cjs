@@ -718,6 +718,23 @@ test('how far tile 1 runs past the travel counts its cuts and its holes', () => 
   }));
 });
 
+test('the steps: zero, a tile, then slide, line up and cut for each of the others', () => {
+  assert.deepStrictEqual(TL.steps({ n: 3 }).map(s => s.do + s.k), ['zero0', 'cut0', 'slide1', 'find1', 'cut1', 'slide2', 'find2', 'cut2']);
+});
+
+test('the path drawn for each tile is what it cuts, with the overlap in both', () => {
+  ['x', 'y'].forEach(axis => {
+    const pt = (a, b) => axis === 'x' ? { x: a, y: b } : { x: b, y: a };
+    const pl = { axis, tiles: [{ from: -Infinity, to: 60 }, { from: 40, to: 100 }, { from: 80, to: Infinity }] };
+    const strokes = [[pt(0, 0), pt(120, 0), pt(120, 30), pt(0, 30)], [pt(50, 5), pt(50, 9)]];
+    const len = k => TL.cutPath(strokes, pl, k).reduce((n, m) => { assert.ok(Math.abs(m.at - n) < 1e-9, 'at'); return n + Math.hypot(m.x1 - m.x0, m.y1 - m.y0); }, 0);
+    assert.strictEqual(len(0), 60 + 60 + 4); assert.strictEqual(len(1), 60 + 60 + 4); assert.strictEqual(len(2), 40 + 30 + 40);
+    // It goes the way it is cut: back along the second long side.
+    const back = TL.cutPath(strokes, pl, 1)[1], along = m => axis === 'x' ? [m.x0, m.x1] : [m.y0, m.y1];
+    along(back).forEach((v, i) => assert.ok(Math.abs(v - [100, 40][i]) < 1e-9, 'way back ' + v));
+  });
+});
+
 test('a job that fits needs one tile', () => {
   const prog = TL.readProgram('G21 G90\nG0 Z5\nG0 X0 Y0\nG1 Z-1 F100\nG1 X500 F1000\nG0 Z5\nM30');
   assert.strictEqual(TL.plan(prog, OPTS).n, 1);
