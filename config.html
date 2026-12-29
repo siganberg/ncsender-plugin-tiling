@@ -437,11 +437,47 @@
       return false;
     }
 
+    /** Where X0 and Y0 are the board's edge: 'lo' (the job lies on the plus side), 'hi', or '' (in the middle). A cut may run a little over it. dia in mm. */
+    function corner(prog, dia) {
+      var out = {};
+      ['x', 'y'].forEach(function (a) {
+        var lo = prog[a + '0'] * prog.u, hi = prog[a + '1'] * prog.u, over = Math.max(2 * dia, Math.min(25, (hi - lo) / 10));
+        out[a] = lo >= -over ? 'lo' : hi <= over ? 'hi' : '';
+      });
+      return out;
+    }
+
+    /** The first place across from `from`, going up (way 1) or down (-1), where a hole at any of the spots along a is clear of every cut: gapOf(tool) or more from its middle. */
+    function clearAcross(prog, a, b, spots, gapOf, from, way) {
+      var bad = [], u = prog.u, at = from * way;
+      prog.steps.forEach(function (st) {
+        if (st.cut === undefined) return;
+        var gap = gapOf(st.cut), one = st.t === 'cycle', lo = one ? st.at[a] : st.lo[a], hi = one ? st.at[a] : st.hi[a], pts = null;
+        spots.forEach(function (v) {
+          if (hi <= v - gap || lo >= v + gap) return;
+          pts = pts || (one ? [st.at] : st.t === 'arc' ? arcPoints(st.arc, st.from, st.to, 0.005 / u) : st.t === 'arc3' ? st.pts : [st.to]);
+          var q0 = one || st.from[a] === null || st.from[b] === null ? pts[0] : st.from;
+          pts.forEach(function (q) {
+            var d = q[a] - q0[a], t0 = 0, t1 = 1, p = q0;
+            q0 = q;
+            if (Math.max(p[a], q[a]) <= v - gap || Math.min(p[a], q[a]) >= v + gap) return;
+            if (Math.abs(d) > EPS) { var ta = (v - gap - p[a]) / d, tb = (v + gap - p[a]) / d; t0 = Math.max(0, Math.min(ta, tb)); t1 = Math.min(1, Math.max(ta, tb)); }
+            var e = (p[b] + (q[b] - p[b]) * t0) * way, f = (p[b] + (q[b] - p[b]) * t1) * way;
+            bad.push([Math.min(e, f) - gap, Math.max(e, f) + gap]);
+          });
+        });
+      });
+      bad.sort(function (e, f) { return e[0] - f[0]; }).forEach(function (r) { if (r[0] < at - EPS && r[1] > at) at = r[1]; });
+      return at * way;
+    }
+
     /**
      * Where the tiles go. o (millimetres): axis 'x' | 'y', longest, overlap,
      * margin, hole, toolDia (the widest bit), dias (each tool's size, by its
      * number; lastDia for one that isn't there), mode 'pins' | 'probe' | 'bit',
-     * thickness, pinDepth (pins: how far into the spoilboard). All results in
+     * thickness, pinDepth (pins: how far into the spoilboard), inside: no hole
+     * past X0 or Y0 where that is the board's edge (tilings started before that
+     * don't have it: their holes are drilled). All results in
      * program units. Each tile: bit, the tool that drills its locator holes,
      * dia, its size, and hole, the size of the holes. size writes a length in
      * the user's units, for the errors.
@@ -457,6 +493,24 @@
       var m = o.margin / u;
       var front = olo - r - m / 2, back = ohi + r + m / 2;
       var tiles = [], holeAt = function (k) { return lo + (k + 1) * step + ov / 2; };
+      // The board ends at X0 or Y0: a hole that would be past it goes in between the cuts, 3 mm or more clear of them.
+      var edge = o.inside ? corner(prog, o.toolDia) : { x: '', y: '' }, half = (o.mode === 'bit' ? o.toolDia : o.hole) / 2 / u, moved = false, full = '';
+      var low = Math.min(front - m / 2, olo - r), high = Math.max(back + m / 2, ohi + r);
+      if (n > 1 && (edge[b] === 'lo' ? front - half < -EPS : edge[b] === 'hi' && back + half > EPS)) {
+        var spots = [], up = edge[b] === 'lo';
+        for (var j = 0; j < n - 1; j++) spots.push(holeAt(j));
+        var gapOf = function (tool) { return ((o.dias && o.dias[tool]) || o.toolDia) / 2 / u + half + 3 / u; };
+        var place = function (list) {
+          var v = clearAcross(prog, a, b, list, gapOf, up ? m / 2 : -m / 2, up ? 1 : -1);
+          // Far across, the two holes would be too close together to keep the board straight.
+          return (up ? back - v : v - front) < (ohi - olo) / 2 ? null : v;
+        };
+        var free = place(o.mode === 'pins' ? spots.concat(lo + ov / 2) : spots);
+        moved = true;
+        if (free === null) full = o.mode === 'pins' && place(spots) !== null ? 'pins' : 'all';
+        else if (up) front = free; else back = free;
+      }
+      if (edge[b] === 'lo') low = Math.max(0, low); else if (edge[b] === 'hi') high = Math.min(0, high);
       for (var k = 0; k < n; k++) {
         var s = lo + k * step, e = s + len;
         tiles.push({
@@ -491,12 +545,15 @@
         else if (hole < dia - 1e-6) error = 'The holes must be at least as wide as the bit that drills them (' + mm(dia) + ').';
         else if (o.margin < hole + 6) error = o.mode === 'bit' ? 'The waste margin must be at least the bit\'s size (' + mm(dia) + ') plus ' + mm(6) + '.' : 'The waste margin must be at least the hole size plus ' + mm(6) + '.';
       });
+      var B = b.toUpperCase();
+      if (!error && n > 1 && (full === 'pins' || (o.mode === 'pins' && edge[a] === 'lo' && lo + ov / 2 - half < -EPS))) error = 'The pin holes are too close to the start of the job. Use a longer overlap.';
+      if (!error && full) error = 'There is no room for the locator holes: the program cuts everywhere they could go inside ' + B + '0. Make the program again with ' + B + '0 in the middle of the job, and the holes go beside it.';
       if (error) return { error: error, n: n, tiles: tiles };
       // Tilings started before Pin depth existed kept 3 mm.
       var depth = o.mode === 'pins' ? -(o.thickness + (o.pinDepth > 0 ? o.pinDepth : 3)) / u : -Math.min(6, o.thickness) / u;
       return {
-        axis: a, other: b, n: n, len: len, step: step, overlap: ov, lo: lo, hi: hi, front: front, back: back,
-        depth: depth, tiles: tiles, reach: (len + 2 * r) * u, across: (back - front) * u + widest
+        axis: a, other: b, n: n, len: len, step: step, overlap: ov, lo: lo, hi: hi, front: front, back: back, low: low, high: high, moved: moved,
+        depth: depth, tiles: tiles, reach: (len + 2 * r) * u, across: Math.max((back - front) * u + widest, moved ? (ohi - olo) * u : 0)
       };
     }
 
@@ -504,13 +561,15 @@
      * Where the board lies, in program units: o.x and o.y its size, o.from the
      * space left of the cut and in front of it ({ x, y }), o.dia the widest
      * bit (all mm). A space not given is o.margin, so what is left of the board
-     * stays in one piece, or half of what there is when that is less. Returns
+     * stays in one piece, or half of what there is when that is less; with
+     * o.corner (see corner) the board's edge is at X0 or Y0 instead. Returns
      * { x: [from, to], y }, each null when that size is not given.
      */
     function board(prog, o) {
       var out = {};
       ['x', 'y'].forEach(function (a) {
         var lo = prog[a + '0'] * prog.u - o.dia / 2, hi = prog[a + '1'] * prog.u + o.dia / 2, from = o.from ? o.from[a] : null;
+        if (typeof from !== 'number' && o.corner && o.corner[a]) from = o.corner[a] === 'lo' ? lo : lo + o[a];
         if (typeof from !== 'number') from = Math.min(o.margin, (o[a] - (hi - lo)) / 2);
         out[a] = o[a] ? [(lo - from) / prog.u, (lo - from + o[a]) / prog.u] : null;
       });
@@ -858,7 +917,7 @@
       return out;
     }
 
-    return { readProgram: readProgram, plan: plan, board: board, holesOn: holesOn, reach: reach, area: area, past: past, steps: steps, cutPath: cutPath, slide: slide, located: located, apply: apply, tileProgram: tileProgram, tileOf: tileOf, num: num };
+    return { readProgram: readProgram, plan: plan, corner: corner, board: board, holesOn: holesOn, reach: reach, area: area, past: past, steps: steps, cutPath: cutPath, slide: slide, located: located, apply: apply, tileProgram: tileProgram, tileOf: tileOf, num: num };
   })();
   // ==== core end ====
 
@@ -972,17 +1031,19 @@
   function longestMax() { var t = travel(cfg.axis); return t ? Math.max(100, Math.floor(t - dias.widest - 10)) : null; }
   function longest() { var m = longestMax(); return cfg.longest ? (m ? Math.min(cfg.longest, m) : cfg.longest) : (m || 600); }
   function thickness() { return cfg.thickness || Math.max(1, -prog.minZ * prog.u); }
+  /** Where X0 Y0 is the board's corner; not for a tiling made before the holes were kept inside it. */
+  function corner() { return !made || made.inside ? TL.corner(prog, dias.widest) : null; }
   function board() {
-    return TL.board(prog, { x: cfg.boardX, y: cfg.boardY, dia: dias.widest, margin: (made || cfg).margin, from: { x: cfg.boardLeft, y: cfg.boardFront } });
+    return TL.board(prog, { x: cfg.boardX, y: cfg.boardY, dia: dias.widest, margin: (made || cfg).margin, from: { x: cfg.boardLeft, y: cfg.boardFront }, corner: corner() });
   }
   /** The space left of the cut or in front of it, as drawn (mm), or null without that size. */
   function spaceNow(side) {
     var a = side === 'Left' ? 'x' : 'y', b = board()[a];
-    return b && (prog[a + '0'] - b[0]) * prog.u - dias.widest / 2;
+    return b && Math.max(0, (prog[a + '0'] - b[0]) * prog.u - dias.widest / 2);
   }
   function pinDepth() { return cfg.pinDepth || (imperial ? 9.525 : 10); }
   function opts() {
-    return { axis: cfg.axis, longest: longest(), overlap: cfg.overlap, margin: cfg.margin, hole: cfg.hole, toolDia: dias.widest, dias: dias.sizes, lastDia: 6.35, mode: cfg.mode, thickness: thickness(), pinDepth: pinDepth() };
+    return { axis: cfg.axis, longest: longest(), overlap: cfg.overlap, margin: cfg.margin, hole: cfg.hole, toolDia: dias.widest, dias: dias.sizes, lastDia: 6.35, mode: cfg.mode, thickness: thickness(), pinDepth: pinDepth(), inside: true };
   }
 
   // ----------------------------------------------------------------- machine
@@ -1072,11 +1133,11 @@
 
   function previewSvg(p) {
     var u = prog.u, r = dias.widest / 2 / u, a = p.axis;
-    var m = (made || cfg).margin / u, small = play && play.small;
+    var small = play && play.small;
     // The cuts with the waste beside them, and the board: as given, else just that much.
     var need = a === 'x'
-      ? { x0: prog.x0 - r, x1: prog.x1 + r, y0: p.front - m / 2, y1: p.back + m / 2 }
-      : { x0: p.front - m / 2, x1: p.back + m / 2, y0: prog.y0 - r, y1: prog.y1 + r };
+      ? { x0: prog.x0 - r, x1: prog.x1 + r, y0: p.low, y1: p.high }
+      : { x0: p.low, x1: p.high, y0: prog.y0 - r, y1: prog.y1 + r };
     var bd = board(), bx = bd.x || [need.x0, need.x1], by = bd.y || [need.y0, need.y1], wood = { x0: bx[0], x1: bx[1], y0: by[0], y1: by[1] };
     var box = { x0: Math.min(need.x0, wood.x0), x1: Math.max(need.x1, wood.x1), y0: Math.min(need.y0, wood.y0), y1: Math.max(need.y1, wood.y1) };
     // Drawn about 900 units across its longest side (300 beside the next tile's cards); the view is then fitted to what is drawn.
@@ -1360,7 +1421,9 @@
   /** Where X0 Y0 goes on the board, for the cut to land as drawn. */
   function zeroAt() {
     var b = board(), u = prog.u;
-    return b.x && b.y ? len(-b.x[0] * u) + ' from the left edge of the board and ' + len(-b.y[0] * u) + ' from its front edge.' : '';
+    if (!b.x || !b.y) return '';
+    var at = function (v, lo, hi) { return Math.abs(v[0] * u) < 0.05 ? lo : Math.abs(v[1] * u) < 0.05 ? hi : ''; }, cx = at(b.x, 'left', 'right'), cy = at(b.y, 'front', 'back');
+    return cx && cy ? 'at the ' + cy + ' ' + cx + ' corner of the board.' : len(-b.x[0] * u) + ' from the left edge of the board and ' + len(-b.y[0] * u) + ' from its front edge.';
   }
 
   /** The side panel for the board: its size, and where the cut is on it. */
@@ -1419,7 +1482,7 @@
     if (fits) { why = 'The program already fits the machine along ' + cfg.axis.toUpperCase() + '. Nothing to split.'; stop = true; }
     else if (no) { why = no; stop = true; }
     else if (p.error) { why = p.error; stop = true; }
-    else if (t2 && p.across > t2) { why = 'The locator holes are ' + len(p.across) + ' apart across the board, more than the machine\'s ' + (cfg.axis === 'x' ? 'Y' : 'X') + ' travel (' + len(t2) + '). Use a smaller waste margin.'; stop = true; }
+    else if (t2 && p.across > t2) { why = (p.moved ? 'The program is ' + len(p.across) + ' across the board' : 'The locator holes are ' + len(p.across) + ' apart across the board') + ', more than the machine\'s ' + (cfg.axis === 'x' ? 'Y' : 'X') + ' travel (' + len(t2) + ').' + (p.moved ? '' : ' Use a smaller waste margin.'); stop = true; }
     else if (over > Math.max(150, dias.widest * 6)) { why = tooLong + ', or clear it to go on.'; stop = true; }
     else if (on && on.across < EDGE - 0.1) { why = 'A locator hole misses the board or is too close to its edge. Check the board size' + also(side) + ', or use a smaller waste margin.'; stop = true; }
     else if (on && on.along < EDGE - 0.1) { why = 'A locator hole is too close to the end of the board. Check the board size' + also(end) + ', or use a longer overlap.'; stop = true; }
@@ -1427,20 +1490,21 @@
     else {
       var warn = [];
       // A snug board leaves the holes half the margin in from its edge.
-      if (on && on.inset > Math.max(60, cfg.margin / 2 + 15)) loud.push('The locator holes are well inside the board. Make sure they are in scrap, not in your finished piece.');
+      if (p.moved) loud.push('To stay inside X0 Y0, holes are drilled within the job. Make sure they are in scrap.');
+      else if (on && on.inset > Math.max(60, cfg.margin / 2 + 15)) loud.push('The locator holes are well inside the board. Make sure they are in scrap, not in your finished piece.');
       if (beyond(p)) loud.push('With X0 Y0 as set now, tile 1 runs past the machine\'s travel (in red): ' + beyond(p) + '.');
       if (over > Math.max(25, dias.widest * 3)) loud.push(tooLong + '.');
-      if (cfg.mode === 'pins' && !cfg.thickness) warn.push('Material thickness is taken from the program\'s deepest cut, not the board. Measure the board and set it, or the pin holes may stop short of the spoilboard.');
+      if (cfg.mode === 'pins' && !cfg.thickness) warn.push('Material thickness is only the program\'s deepest cut. Measure the board and set it, or the pin holes may be too shallow.');
       else if (cfg.mode === 'pins' && deepest > cfg.thickness + 2) warn.push('The program cuts ' + len(deepest) + ' deep, more than the Material thickness. Check it, or the pin holes may stop short of the spoilboard.');
       if (dias.guessed) warn.push('A bit\'s size is not in the tool library, so ' + show(6.35, 3) + ' ' + unit + ' was assumed for it.');
       if (!t) warn.push('The machine travel is not known, so the tiles are ' + len(longest()) + ' long. Set the longest tile to suit the machine.');
       ['Left', 'Front'].forEach(function (s) {
         if (cfg['board' + s] !== null && spaceNow(s) === null) warn.push(space(s) + ' is only used with Size along ' + (s === 'Left' ? 'X' : 'Y') + '.');
       });
-      if (!boardOpen && cfg['board' + side] === null && spaceNow(side) !== null) warn.push('The cut is drawn ' + len(spaceNow(side)) + ' from the board\'s ' + side.toLowerCase() + ' edge. If it isn\'t there, press the Board button and set ' + space(side) + '.');
+      if (!boardOpen && cfg['board' + side] === null && spaceNow(side) !== null && !corner()[cfg.axis === 'x' ? 'y' : 'x']) warn.push('The cut is drawn ' + len(spaceNow(side)) + ' from the board\'s ' + side.toLowerCase() + ' edge. If it isn\'t there, press the Board button and set ' + space(side) + '.');
       why = warn.join(' ');
     }
-    var mat = !p.error ? (cfg.axis === 'x' ? [size, (p.back - p.front) * u + cfg.margin] : [(p.back - p.front) * u + cfg.margin, size2]) : null;
+    var mat = !p.error ? (cfg.axis === 'x' ? [size, (p.high - p.low) * u] : [(p.high - p.low) * u, size2]) : null;
 
     root.innerHTML =
       '<div class="tl-head"><h2>Tiling</h2><span class="tl-chip">' + esc(source.name) + ' · ' + show(size) + ' × ' + show(size2) + ' ' + unit + '</span>' +
