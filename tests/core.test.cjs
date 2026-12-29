@@ -816,6 +816,20 @@ test('no hole is drilled in a piece that is already cut loose', () => {
   // Held by tabs, it holds too.
   const tabs = 'G0 X510 Y3.5\nG1 Z-18.2 F300\nG1 X561.5\nG1 Y60\nG1 X542\nG1 Z-10\nG1 X530\nG1 Z-18.2\nG1 X510\nG1 Y3.5\nG0 Z5\n';
   assert.strictEqual(front(out + tabs, n), 15);
+  // Cut loose against the board's own edge: a notch at Y0, also with the bit half over it, and a corner that is cut off.
+  [0, -3.175].forEach(d => assert.ok(front(`G0 X${d} Y${d}\nG1 Z-18.2 F300\nG1 X500\nG1 Y60\nG1 X${561.5 + d}\nG1 Y${d}\nG1 X1100\nG1 Y300\nG1 X${d}\nG1 Y${d}\nG0 Z5\n`, n) > 60 + 3.175 + 5 + 3 - 1e-6));
+  [90, 110, 130].forEach(r => {
+    const pl = TL.plan(job(`G0 X${r} Y0\nG1 Z-18.2 F300\nG1 X1100\nG1 Y300\nG1 X0\nG1 Y${r}\nG3 X${r} Y0 I${r} J0\nG0 Z5\n`), Object.assign({}, o, n, { mode: 'pins' }));
+    if (!pl.error) pl.tiles[0].holes.forEach(h => assert.ok(h.x > r || h.y > r || Math.hypot(h.x - r, h.y - r) < r - 3.175 - 5 - 3 + 0.02, r + ': ' + h.x + ', ' + h.y));
+  });
+  // The same from the other side of Y0.
+  const back = TL.plan(job('G0 X0 Y0\nG1 Z-18.2 F300\nG1 X500\nG1 Y-60\nG1 X561.5\nG1 Y0\nG1 X1100\nG1 Y-300\nG1 X0\nG1 Y0\nG0 Z5\n'), Object.assign({}, o, n));
+  assert.ok(back.back < -71);
+  // Two cuts that only just meet, on a large board: 20 mm slugs beside each other's edge.
+  for (let q = 0; q < 40; q++) {
+    const x = 420 + q * 0.37, w = 6.3, pl = TL.plan(job(box(0, 0, 3000, 1200, -18.2) + `G0 X${x} Y4\nG1 Z-18.2 F300\nG1 X${x} Y80\nG1 X${x + 60} Y80\nG1 X${x + 60} Y4\nG0 Z5\nG0 X${x + 60 + w} Y4\nG1 Z-18.2\nG1 X${x - w} Y4\nG0 Z5\n`), Object.assign({}, o, { longest: 500 })), end = pl.tiles[0].end;
+    pl.tiles[0].holes.slice(0, 1).forEach(h => assert.ok(!(x + 60 <= end && h.x > x && h.x < x + 60 && h.y > 4 && h.y < 80), q + ': ' + h.x + ', ' + h.y));
+  }
   // Many round parts on a long board, in mm and inches, along X and Y, from either side: every hole is between them.
   let seed = 11, count = 0;
   const rnd = (a, b) => { seed = (seed * 16807) % 2147483647; return a + (b - a) * seed / 2147483647; };

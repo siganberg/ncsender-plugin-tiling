@@ -477,10 +477,11 @@
      * Where a hole would be drilled in a piece that is already cut loose. spots:
      * { at: where along a, to: the end of its tile }, in rising order; half: the
      * hole's radius; radius(tool): the bit's; through: the Z that is through the
-     * board. For each spot the stretches across, as [from, to]. The board is laid
-     * out in small squares: what can't be walked to from outside the job is loose.
+     * board; edge: see corner. For each spot the stretches across, as [from, to].
+     * The board is laid out in small squares: what can't be walked to from the
+     * uncut board past the tiles is loose. Past X0 or Y0 there is no board.
      */
-    function loose(prog, a, b, spots, half, radius, through) {
+    function loose(prog, a, b, spots, half, radius, through, edge) {
       var u = prog.u, last = spots[spots.length - 1].to, pad = 0;
       prog.tools.forEach(function (t) { pad = Math.max(pad, radius(t)); });
       var a0 = prog[a + '0'] - pad, b0 = prog[b + '0'] - pad, wide = Math.min(prog[a + '1'], last) + pad - a0, high = prog[b + '1'] + pad - b0;
@@ -493,10 +494,12 @@
         if (k === spots.length) return;
         any = true;
         var i = (p[a] - a0) / c, j = (p[b] - b0) / c, q = r / c;
-        for (var y = Math.floor(j - q); y <= j + q; y++) for (var x = Math.floor(i - q); x <= i + q; x++) {
+        // Half a square more, so that nothing slips between two cuts that only just meet.
+        var q1 = Math.sqrt(q * q + 0.25);
+        for (var y = Math.floor(j - q1); y <= j + q1; y++) for (var x = Math.floor(i - q1); x <= i + q1; x++) {
           if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1) continue;
           var here = x === Math.floor(i) && y === Math.floor(j);
-          if ((here || Math.hypot(x + 0.5 - i, y + 0.5 - j) <= q) && cut[y * W + x] > k) cut[y * W + x] = k;
+          if ((here || Math.hypot(x + 0.5 - i, y + 0.5 - j) <= q1) && cut[y * W + x] > k) cut[y * W + x] = k;
         }
       };
       prog.steps.forEach(function (st) {
@@ -513,12 +516,13 @@
           for (var i = 0; i <= n; i++) if (z + (q.z - z) * i / n <= through) stamp({ x: f.x + (q.x - f.x) * i / n, y: f.y + (q.y - f.y) * i / n }, r);
         });
       });
+      var off = function (side, v) { return side === 'lo' ? v < 0 : side === 'hi' ? v > 0 : false; };
+      for (var e = 0; e < W * H; e++) if (off(edge[a], a0 + (e % W + 0.5) * c) || off(edge[b], b0 + (Math.floor(e / W) + 0.5) * c)) cut[e] = 0;
       var todo = new Int32Array(W * H);
       return spots.map(function (s, k) {
-        var out = [], seen = new Uint8Array(W * H), n = 1, i, x, y;
+        var out = [], seen = new Uint8Array(W * H), n = 0, i, x, y;
         if (!any) return out;
-        // From the corner, which is outside the job like all of the edge.
-        todo[0] = 0; seen[0] = 1;
+        for (y = 0; y < H; y++) { i = y * W + W - 1; if (cut[i] > k) { seen[i] = 1; todo[n++] = i; } }
         while (n) {
           i = todo[--n]; x = i % W;
           [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W].forEach(function (j) { if (j >= 0 && j < W * H && !seen[j] && cut[j] > k) { seen[j] = 1; todo[n++] = j; } });
@@ -563,7 +567,7 @@
         for (var j = 0; j < n - 1; j++) spots.push({ at: holeAt(j), to: lo + j * step + len });
         if (o.mode === 'pins') spots.unshift({ at: lo + ov / 2, to: lo + len });
         var size0 = function (tool) { return ((o.dias && o.dias[tool]) || o.toolDia) / 2 / u; };
-        var off = loose(prog, a, b, spots, half, size0, -(o.thickness - Math.min(1, o.thickness / 10)) / u);
+        var off = loose(prog, a, b, spots, half, size0, -(o.thickness - Math.min(1, o.thickness / 10)) / u, edge);
         var gapOf = function (tool) { return size0(tool) + half + tight; };
         var place = function (skip) {
           var at = spots.slice(skip).map(function (s) { return s.at; }), no = [].concat.apply([], off.slice(skip));
@@ -1297,7 +1301,7 @@
         o.push('</g>');
       });
       o.push('<rect x="' + (X(sx) - 3).toFixed(1) + '" y="' + (Y(sy + th) - 3).toFixed(1) + '" width="' + (tw * k + 6).toFixed(1) + '" height="' + (th * k + 6).toFixed(1) + '" fill="none" stroke="var(--tl-travel)" stroke-width="1.6" stroke-dasharray="6 4"/>');
-      if (!small) o.push('<text x="' + X(sx).toFixed(1) + '" y="' + (Y(sy + th) - 10).toFixed(1) + '" font-size="13" style="fill:var(--tl-travel)">Machine travel ' + [travel('x'), travel('y')].filter(Boolean).map(function (v) { return show(v); }).join(' × ') + ' ' + unit + (!at ? ' (size only)' : play ? '' : ' · X0 Y0 now at ' + show(-at.x[0]) + ', ' + show(-at.y[0])) + '</text>');
+      if (!small) o.push('<text x="' + X(sx).toFixed(1) + '" y="' + (Y(sy + th) - 10).toFixed(1) + '" font-size="13" style="fill:var(--tl-travel);paint-order:stroke;stroke:var(--color-surface);stroke-width:3px">Machine travel ' + [travel('x'), travel('y')].filter(Boolean).map(function (v) { return show(v); }).join(' × ') + ' ' + unit + (!at ? ' (size only)' : play ? '' : ' · X0 Y0 now at ' + show(-at.x[0]) + ', ' + show(-at.y[0])) + '</text>');
       ext(X(sx) - 3, Y(sy + th) - 26, X(sx) + tw * k + 3, Y(sy) + 3);
     }
     // X0 Y0 of tile 1, with the ways X and Y go.
@@ -1589,6 +1593,8 @@
     var also = function (s) { return cfg['board' + s] !== null ? ' and ' + space(s) : ''; };
     if (fits) { why = 'The program already fits the machine along ' + cfg.axis.toUpperCase() + '. Nothing to split.'; stop = true; }
     else if (no) { why = no; stop = true; }
+    // Without a thickness the deepest cut counts as through the board, and what it goes round as loose.
+    else if (p.error && !cfg.thickness && !TL.plan(prog, Object.assign({}, o, { thickness: 1000 })).error) { why = 'Measure the board and set Material thickness first. It is only taken from the program\'s deepest cut, and then there is no room for the locator holes.'; stop = true; }
     else if (p.error) { why = p.error; stop = true; }
     else if (t2 && p.across > t2) { why = (p.moved ? 'The program and its locator holes are ' + len(p.across) + ' across the board' : 'The locator holes are ' + len(p.across) + ' apart across the board') + ', more than the machine\'s ' + (cfg.axis === 'x' ? 'Y' : 'X') + ' travel (' + len(t2) + ').' + ((cfg.axis === 'x' ? size2 : size) - dias.widest < t2 ? ' Use a smaller waste margin.' : ''); stop = true; }
     else if (over > Math.max(150, dias.widest * 6)) { why = tooLong + ', or clear it to go on.'; stop = true; }
