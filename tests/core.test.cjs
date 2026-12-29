@@ -656,15 +656,17 @@ test('random programs: every tile is safe, its holes are drilled by the named bi
   }
 });
 
-test('the board lies around the cut: in the middle, or as far from its edge as told', () => {
+test('the board lies around the cut: near its front left corner, or as far from the edges as told', () => {
   const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-9, a + ' for ' + b));
   [[21, 1], [20, 25.4]].forEach(([g, k]) => {
-    // A cut from 240 to 360 and 10 to 2010, with a 6 mm bit.
+    // A cut from 240 to 360 and 10 to 2010, with a 6 mm bit: 126 by 2006.
     const prog = TL.readProgram(`G${g} G90\nG0 Z${5 / k}\nG0 X${240 / k} Y${10 / k}\nG1 Z${-6 / k} F9\nG1 X${360 / k} Y${2010 / k}\nG0 Z${5 / k}\nM30`);
-    const at = o => TL.board(prog, Object.assign({ dia: 6 }, o));
-    near(at({ x: 600, y: 2100 }).x, [0 / k, 600 / k]); near(at({ x: 600, y: 2100 }).y, [-40 / k, 2060 / k]);
-    near(at({ x: 600, from: { x: 20, y: null } }).x, [(240 - 3 - 20) / k, (240 - 3 - 20 + 600) / k]);
-    near(at({ x: 600, from: { x: 0 } }).x, [237 / k, 837 / k]);
+    const at = o => TL.board(prog, Object.assign({ dia: 6, margin: 30 }, o));
+    near(at({ x: 600, y: 2100 }).x, [207 / k, 807 / k]); near(at({ x: 600, y: 2100 }).y, [-23 / k, 2077 / k]);
+    // Less than the margin on both sides: the same on both; and a board shorter than the cut too.
+    near(at({ x: 146, y: 2006 }).x, [227 / k, 373 / k]); near(at({ x: 146, y: 2006 }).y, [7 / k, 2013 / k]); near(at({ y: 1906 }).y, [57 / k, 1963 / k]);
+    near(at({ x: 600, from: { x: 20, y: null } }).x, [217 / k, 817 / k]);
+    near(at({ y: 2100, from: { x: 20, y: 0 } }).y, [7 / k, 2107 / k]);
     near(at({ x: 600, from: { x: -5 } }).x, [242 / k, 842 / k]);
     assert.strictEqual(at({ x: 600, y: null }).y, null);
     assert.deepStrictEqual(at({ x: null, y: null, from: { x: 5, y: 5 } }), { x: null, y: null });
@@ -677,15 +679,17 @@ test('where the holes land on the board is measured from the holes the tiles dri
     const p = (a, b) => axis === 'x' ? `X${a / k} Y${b / k}` : `X${b / k} Y${a / k}`, size = (a, b) => axis === 'x' ? { x: a, y: b } : { x: b, y: a };
     const prog = TL.readProgram(`G${k === 1 ? 21 : 20} G90\nG0 Z${5 / k}\nG0 ${p(0, 100)}\nG1 Z${-6 / k} F9\nG1 ${p(2000, 100)}\nG1 ${p(2000, 200)}\nG0 Z${5 / k}\nM30`);
     const pl = TL.plan(prog, Object.assign({}, OPTS, { axis, mode, margin: 50, pinDepth: 10 })), r = pl.tiles[0].hole * k / 2;
-    const on = (b, from) => TL.holesOn(prog, pl, TL.board(prog, Object.assign({ dia: 6.35, from: size(null, from) }, b))), near = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-6, m + ': ' + a + ' for ' + b);
-    // In the middle of a 500 wide board: 200 beside the cut on both sides.
-    near(on(size(2000, 500)).inset, 200 - 28.175, 'inset'); near(on(size(2000, 500)).across, 200 - 28.175 - r, 'across');
-    // 40 in from the edge: 40 - 25 left at that side, the rest at the other.
-    near(on(size(2000, 500), 40).across, 40 - 25 - r, 'near side'); near(on(size(2000, 500), 40).inset, 500 - 40 - 106.35 - 25, 'far side');
-    assert.ok(on(size(2000, 500), 20).across < 0, 'misses the board');
-    near(on(size(2000, 500), 360).across, 500 - 360 - 106.35 - 25 - r, 'near the far edge'); assert.ok(on(size(2000, 500), 380).across < 0, 'misses it at the far edge');
-    assert.ok(on(size(2000, 140)).across < 0, 'a board too narrow');
-    if (mode === 'pins') near(on(size(2000, 500)).along, 12.5 - r, 'the pin holes at the end');
+    const on = (b, from, end) => TL.holesOn(prog, pl, TL.board(prog, Object.assign({ dia: 6.35, margin: 50, from: size(end, from) }, b))), near = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-6, m + ': ' + a + ' for ' + b);
+    // Not told: the margin beside the cut, so 25 to the hole's centre.
+    near(on(size(2106.35, 500)).inset, 25, 'inset'); near(on(size(2106.35, 500)).across, 25 - r, 'across');
+    // In the middle of a 500 wide board: 196.825 beside the cut on both sides.
+    near(on(size(2006.35, 500), 196.825).inset, 171.825, 'well in'); near(on(size(2006.35, 500), 196.825).across, 171.825 - r, 'well in, across');
+    // Near one side only: the nearer one counts, whichever it is.
+    near(on(size(2006.35, 500), 40).inset, 15, 'near side'); near(on(size(2006.35, 500), 40).across, 15 - r, 'near side, across');
+    near(on(size(2006.35, 500), 360).inset, 500 - 360 - 106.35 - 25, 'far side'); near(on(size(2006.35, 500), 360).across, 500 - 360 - 106.35 - 25 - r, 'far side, across');
+    assert.ok(on(size(2006.35, 500), 20).across < 0, 'misses the board'); assert.ok(on(size(2006.35, 500), 380).across < 0, 'misses it at the far edge');
+    assert.ok(on(size(2006.35, 140)).across < 0, 'a board too narrow');
+    if (mode === 'pins') { near(on(size(2006.35, 500)).along, 12.5 + 3.175 - r, 'the pin holes at the end'); near(on(size(2106.35, 500), null, 20).along, 20 + 12.5 + 3.175 - r, 'told the space at the end'); }
     assert.ok(on(size(600, 500)).along < 0 && on(size(600, 500)).across > 0, 'a board too short');
     assert.deepStrictEqual(on({}), { across: Infinity, along: Infinity, inset: 0 });
     assert.strictEqual(on(size(2000, null)).across, Infinity);
