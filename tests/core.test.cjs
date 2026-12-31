@@ -105,7 +105,7 @@ test('each tile but the last drills two locator holes, in the waste margin, afte
     const n = (code.match(/^G0 Z[\d.]+\nG1 Z0 F300/gm) || []).length;
     assert.strictEqual(n, k < pl.n - 1 ? 2 : 0, 'tile ' + (k + 1));
     if (k < pl.n - 1) {
-      assert.ok(code.indexOf('(Locator holes)') < code.indexOf('M5'));
+      assert.ok(code.indexOf('(Alignment holes)') < code.indexOf('M5'));
       assert.match(code, /G2 .*Z-6 /);
     }
   }
@@ -129,7 +129,7 @@ test('dowel pins: the pin depth sets how far the holes go into the spoilboard', 
   assert.ok(Math.abs(pl.depth + 28) < 1e-9);
   for (let k = 0; k < pl.n - 1; k++) {
     const code = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 'long.nc');
-    const zs = code.split('(Locator holes)')[1].match(/Z-?[\d.]+/g).map(z => parseFloat(z.slice(1)));
+    const zs = code.split('(Alignment holes)')[1].match(/Z-?[\d.]+/g).map(z => parseFloat(z.slice(1)));
     assert.strictEqual(Math.min(...zs), -28, 'tile ' + (k + 1));
   }
   // In an inch program: 3/4 in board, 3/8 in into the spoilboard.
@@ -147,7 +147,7 @@ test('bit in the hole: the holes are plunged by the bit, its own size, to the pr
   assert.ok(pl.tiles.every(t => Math.abs(t.hole - 6.35) < 1e-9), 'the hole size is the bit, whatever Hole size says');
   assert.ok(Math.abs(pl.depth + 6) < 1e-9);
   for (let k = 0; k < pl.n; k++) {
-    const code = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 'long.nc'), holes = code.split('(Locator holes)')[1] || '';
+    const code = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 'long.nc'), holes = code.split('(Alignment holes)')[1] || '';
     rapidsAbove(code);
     assert.strictEqual((holes.match(/^G1 Z-6 F300$/gm) || []).length, k < pl.n - 1 ? 2 : 0, 'tile ' + (k + 1));
     assert.doesNotMatch(holes, /^G[23] /m, 'a plunge, not a helix');
@@ -208,7 +208,7 @@ M30`);
     for (let k = 0; k < pl.n - 1; k++) {
       assert.strictEqual(pl.tiles[k].bit, want[k], 'T2 at X' + x + ', tile ' + (k + 1));
       // The tool in the spindle when the holes are drilled.
-      const code = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 't.nc'), before = code.split('(Locator holes)')[0];
+      const code = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 't.nc'), before = code.split('(Alignment holes)')[0];
       const t = (before.match(/^T(\d+) M6$/gm) || ['T1']).pop().match(/\d+/)[0];
       assert.strictEqual(+t, want[k], 'drilled with T' + t);
     }
@@ -278,7 +278,7 @@ M30`);
 test('an arc standing up (a lead-in in XZ) is cut as straight moves', () => {
   const prog = TL.readProgram('G21 G90\nG0 Z5\nG0 X-5 Y0\nG1 Z0 F100\nG18 G2 X0 Z-5 I5 K0 F500\nG17 G1 X1500 F1000\nG0 Z5\nM30');
   assert.ok(!prog.error, prog.error);
-  const pl = TL.plan(prog, OPTS), code = TL.tileProgram(prog, pl, 0, TL.slide(pl, 0), 'a.nc').split('(Locator holes)')[0];
+  const pl = TL.plan(prog, OPTS), code = TL.tileProgram(prog, pl, 0, TL.slide(pl, 0), 'a.nc').split('(Alignment holes)')[0];
   assert.doesNotMatch(code, /^G2 /m);
   // It dips below the start: a clockwise arc in XZ seen from +Y.
   const zs = code.match(/Z-?[\d.]+/g).map(z => parseFloat(z.slice(1)));
@@ -538,7 +538,7 @@ test('holes and re-entries go at the feeds of their own bit', () => {
   const air = code([HEAD[0], HEAD[1], HEAD[2], 'G1 Z15 F2500', 'G0 X0 Y0', 'G1 Z5', 'G1 Z1 F300', 'G1 Z-3', 'G1 X2000 F2500', 'G0 Z15', 'M5', 'M30'], 1, { mode: 'bit' });
   assert.ok(air.filter(l => /^G1 Z-/.test(l)).length >= 3 && air.filter(l => /^G1 Z-/.test(l)).every(l => / F300$/.test(l)), air.join('\n'));
   const two = code([...HEAD, 'G0 X0 Y0', 'G1 Z-3 F1200', 'G1 X2000 F5000', 'G0 Z5', 'M5', 'T2 M6', 'M3 S9000', 'G0 X0 Y0', 'G1 Z-4 F150', 'G1 X2000 F600', 'G0 Z5', 'M5', 'M30'], 0, { dias: { 1: 6.35, 2: 3.175 } });
-  const holes = two.slice(two.indexOf('(Locator holes)'), two.lastIndexOf('M5')).map(l => (l.match(/ F(\d+)$/) || [])[1]).filter(Boolean);
+  const holes = two.slice(two.indexOf('(Alignment holes)'), two.lastIndexOf('M5')).map(l => (l.match(/ F(\d+)$/) || [])[1]).filter(Boolean);
   assert.deepStrictEqual([...new Set(holes)].sort(), ['150', '600']);
   // A bit that only ramps goes straight down slowly.
   const ramp = code([...HEAD, 'G0 X0 Y0', 'G1 X100 Z-3 F4000', 'G1 X2000', 'G0 Z5', 'M5', 'M30'], 1);
@@ -547,7 +547,7 @@ test('holes and re-entries go at the feeds of their own bit', () => {
 
 test('codes that give the axis words another meaning are refused, the usual ones are not', () => {
   const job = l => TL.readProgram(['G21 G90', 'G0 Z5', 'G0 X0 Y0', 'G1 Z-3 F300', 'G1 X2000', 'G0 Z5', l, 'M30'].join('\n')).error || '';
-  ['G84 X100 Y20 Z-10 R2', 'G43.1 Z-12.5', 'G5 X10 Y10 I1 J1 P1 Q1', 'G93', 'G90.1', 'G76 X1 Z-2'].forEach(l => assert.match(job(l), /can't be split/, l));
+  ['G84 X100 Y20 Z-10 R2', 'G43.1 Z-12.5', 'G5 X10 Y10 I1 J1 P1 Q1', 'G93', 'G90.1', 'G76 X1 Z-2'].forEach(l => assert.match(job(l), /uses .*G\d|\(G9/, l));
   ['G43 H1 Z5', 'G0 G49 Z5', 'G53 G0 Z0', 'G28 Z0', 'G0 G40 X5', 'G64 P0.01', 'G4 P1', 'G94 G1 Z5 F100', 'G17 G54 G0 X5', 'G0 G91.1 X5'].forEach(l => assert.strictEqual(job(l), '', l));
 });
 
@@ -594,7 +594,7 @@ test('an inch arc that only grazes a tile is known to the plan', () => {
     const x = 24.2 + q * 0.005, prog = TL.readProgram(['G20 G90', 'T1 M6', 'M3 S9000', 'G0 Z0.2', 'G0 X0 Y0', 'G1 Z-0.1 F9', 'G1 X78', 'G0 Z0.2', 'M5', 'T2 M6', 'M3 S9000', `G0 X${x} Y3`, 'G1 Z-0.1', `G2 X${x} Y3 I0 J1`, 'G0 Z0.2', 'M5', 'M30'].join('\n'));
     const pl = TL.plan(prog, Object.assign({}, OPTS, { longest: 700 }));
     pl.tiles.slice(0, -1).forEach((t, k) => {
-      const out = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 't'), before = out.slice(0, out.indexOf('(Locator holes)'));
+      const out = TL.tileProgram(prog, pl, k, TL.slide(pl, k), 't'), before = out.slice(0, out.indexOf('(Alignment holes)'));
       assert.strictEqual(+before.match(/T(\d) M6(?![\s\S]*T\d M6)/)[1], t.bit);
       assert.ok(!/T2 M6/.test(out) || t.bit === 2, 'x ' + x + ' tile ' + (k + 1));
     });
@@ -776,7 +776,7 @@ test('the holes stay beside the job when X0 Y0 is in its middle, and in a tiling
   // Cut all over: refused, not drilled into a cut.
   let g = 'G21 G90\nG0 Z5\nG0 X0 Y0\nG1 Z-1 F300\n'; for (let y = 0; y <= 300; y += 5) g += `G1 Y${y}\nG1 X${(y / 5) % 2 ? 0 : 2000}\n`;
   assert.match(TL.plan(TL.readProgram(g + 'G0 Z5\nM30'), o).error, /no room .* Y0 in the middle/);
-  assert.match(TL.plan(job(0, 0, 300), Object.assign({}, o, { mode: 'pins', overlap: 8 })).error, /close to the start of the job\. Use a longer overlap/);
+  assert.match(TL.plan(job(0, 0, 300), Object.assign({}, o, { mode: 'pins', overlap: 8 })).error, /no room for the pin holes at the start of tile 1\. Use a longer overlap/);
 });
 
 test('a job on both sides of Y0 is not taken for one at the edge, however narrow', () => {
@@ -791,7 +791,7 @@ test('a job on both sides of Y0 is not taken for one at the edge, however narrow
 
 test('the two holes are never too close together, and what the bit travels across counts them', () => {
   const job = (y0, y1) => TL.readProgram(`G21 G90\nG0 Z5\nG0 X0 Y${y0}\nG1 Z-6 F300\nG1 X2000\nG1 Y${y1}\nG1 X0\nG1 Y${y0}\nG0 Z5\nM30`), o = Object.assign({}, OPTS, { inside: true });
-  assert.match(TL.plan(job(0, 10), o).error, /no room .* too close together/);
+  assert.match(TL.plan(job(0, 10), o).error, /no room .* Y0 in the middle/);
   for (let w = 5; w < 200; w += 5) [15, 30, 60].forEach(margin => { const pl = TL.plan(job(0, w), Object.assign({}, o, { margin: Math.max(16, margin) })); if (!pl.error) assert.ok(pl.back - pl.front >= Math.max(40, w / 2), w + ': ' + (pl.back - pl.front)); });
   // From the cut at Y0 to the far side of the hole behind the job.
   [30, 60, 100].forEach(margin => { const pl = TL.plan(job(0, 300), Object.assign({}, o, { margin })); assert.ok(pl.moved && Math.abs(pl.across - (pl.back + 5)) < 1e-9, String(pl.across)); });
@@ -928,7 +928,7 @@ test('the holes go by the edges of the board, where those are known', () => {
     // Where it is without the size says nothing of the board.
     assert.deepStrictEqual(four(byEdge(strip(-150, u), { board: { x: 2400, y: null, zero: { x: null, y: 250 } } })), beside);
   });
-  assert.match(byEdge(strip(100), { edge: 7.9 }).error, /Holes from board edge must be at least 8 mm for this hole size/);
+  assert.match(byEdge(strip(100), { edge: 7.9 }).error, /Hole center to board edge must be at least 8 mm for this hole size/);
   assert.match(byEdge(strip(100), { edge: 6, mode: 'bit' }).error, /at least 6.175 mm for this bit/);
   assert.ok(!byEdge(strip(100), { edge: 8 }).error);
   // The least there can be is told with any plan, and what can't be made can still be drawn.
@@ -952,7 +952,7 @@ test('hardly any waste: the middle of it, and with none both holes go inside the
   pl = byEdge(strip(100), { board: { x: null, y: 404 } });
   assert.ok(pl.moved && pl.front === 15 && pl.back <= 400 - 3.175 - 8 + 1e-6 && pl.high === 404, String(four(pl)));
   const thin = TL.readProgram('G21 G90\nG0 Z5\nG0 X0 Y4\nG1 Z-6 F300\nG1 X2000\nG1 Y34\nG1 X0\nG0 Z5\nM30');
-  assert.match(byEdge(thin, { board: { x: null, y: 38 } }).error, /no room for the locator holes on this board.*Use a wider board/);
+  assert.match(byEdge(thin, { board: { x: null, y: 38 } }).error, /no room for the alignment holes on this board.*use a wider board/);
   assert.strictEqual(byEdge(thin, { board: { x: null, y: 38 } }).full, true, 'no place for the holes');
 });
 
