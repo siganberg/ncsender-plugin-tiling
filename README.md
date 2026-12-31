@@ -7,7 +7,7 @@ Tiling cuts a job that is bigger than your machine in pieces. The program is spl
 ## Usage
 
 1. Load the program for the whole job, with X0 Y0 where it expects them and Z0 on top of the material.
-2. Open **Tiling** and type the size of your board. Measure its thickness and set it too. Choose the direction to split along (X or Y), the overlap and the longest tile. The preview shows the tiles, the overlap between them and the locator holes.
+2. Open **Tiling** and type the size of your board. Measure its thickness and set it too. Tiling splits along the direction that is too long for your machine, X or Y. Set the overlap and the longest tile. The preview shows the tiles, the overlap between them and the locator holes.
 3. Choose the locators:
    - **Dowel pins**: tile 1 drills two pin holes through the board into the spoilboard. Each tile drills two more at its end. After sliding the board, put dowel pins in the pin holes and lower the board so its holes drop onto them.
    - **Probe the holes**: each tile drills two holes in the waste at its end. After sliding the board, the 3D probe finds them, and the next tile is moved and turned to match how the board actually sits.
@@ -19,15 +19,18 @@ Tiling cuts a job that is bigger than your machine in pieces. The program is spl
 
 **Overlap** is cut by both tiles on either side of a seam, so the two halves join cleanly.
 
-**Holes from board edge** is how far the middle of each locator hole is from the edge of your board, the same on both sides. The holes must be in scrap: check in the preview where they are. Without a board size, or where the board's edge is not known, they go that far from the cut instead.
+**Holes from board edge** is how far the middle of each locator hole is from the edge of your board, the same on both sides. The holes must be in scrap: check in the preview where they are. Without a board size, or where the board's edge is not known, they go that far from the cut instead. A distance too small for the bit or the hole is raised to the least that leaves 3 mm of wood.
 
 **X0 Y0** tells Tiling where the job is on the board. At a corner of the job, or outside it, it is the corner of the board, and there is nothing to set. With X0 Y0 in the middle of the job, Tiling asks how far it is from the left and front edge of the board. Until you tell it, the job is drawn at the front left corner, so what is left over stays in one piece, and the holes go beside the cut. This changes the preview and the holes only: on the machine the cut goes where you set X0 Y0.
 
 When a hole can't go where you asked:
 
 - **Little waste beside the cut**: it goes in the middle of that waste.
-- **No waste beside the cut**: it goes inside the job, at least 3 mm clear of every cut and not in a piece that is already cut loose. Tiling tells you, so you can check that it is in scrap. To keep the holes beside the job, use a wider board, or make the program with X0 Y0 in the middle of the job.
+- **The cut reaches the board's edge at a seam**: the tiles are made longer and the last one shorter, when that puts the seams where there is waste outside the cut.
+- **No waste outside the cut at all**: it goes inside the job, at least 3 mm clear of every cut and not in a piece that is already cut loose. Tiling tells you, so you can check that it is in scrap. To keep the holes beside the job, use a wider board, or make the program with X0 Y0 in the middle of the job.
 - **The machine can't reach the board's edge**: it goes beside the cut.
+
+The preview shows the job even when the tiles can't be made, and the message at the bottom says why. If you split along the wrong direction, a button there changes it.
 
 Tiling stops you when a hole would miss the board or the cut is far too big for it, and points it out when the holes are well inside the board.
 

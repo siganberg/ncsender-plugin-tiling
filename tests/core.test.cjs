@@ -931,6 +931,14 @@ test('the holes go by the edges of the board, where those are known', () => {
   assert.match(byEdge(strip(100), { edge: 7.9 }).error, /Holes from board edge must be at least 8 mm for this hole size/);
   assert.match(byEdge(strip(100), { edge: 6, mode: 'bit' }).error, /at least 6.175 mm for this bit/);
   assert.ok(!byEdge(strip(100), { edge: 8 }).error);
+  // The least there can be is told with any plan, and what can't be made can still be drawn.
+  assert.strictEqual(byEdge(strip(100), { edge: 15 }).least, 8);
+  [{ edge: 6 }, { edge: 15, hole: 5 }].forEach(o => {
+    const bad = byEdge(strip(100), o), good = byEdge(strip(100), Object.assign({}, o, { edge: 15, hole: 10 }));
+    assert.ok(bad.error && bad.full === false);
+    assert.deepStrictEqual([bad.n, bad.first, bad.last, bad.tiles.map(t => [t.start, t.end])], [good.n, good.first, good.last, good.tiles.map(t => [t.start, t.end])]);
+    assert.ok([bad.low, bad.high, bad.front, bad.back].every(isFinite));
+  });
 });
 
 test('hardly any waste: the middle of it, and with none both holes go inside the job, on the board', () => {
@@ -945,6 +953,7 @@ test('hardly any waste: the middle of it, and with none both holes go inside the
   assert.ok(pl.moved && pl.front === 15 && pl.back <= 400 - 3.175 - 8 + 1e-6 && pl.high === 404, String(four(pl)));
   const thin = TL.readProgram('G21 G90\nG0 Z5\nG0 X0 Y4\nG1 Z-6 F300\nG1 X2000\nG1 Y34\nG1 X0\nG0 Z5\nM30');
   assert.match(byEdge(thin, { board: { x: null, y: 38 } }).error, /no room for the locator holes on this board.*Use a wider board/);
+  assert.strictEqual(byEdge(thin, { board: { x: null, y: 38 } }).full, true, 'no place for the holes');
 });
 
 test('a board edge the machine cannot reach: the hole goes beside the cut', () => {
@@ -971,4 +980,29 @@ test('the plan is the same from options that were saved', () => {
     const all = Object.assign({}, OPTS, { margin: undefined, edge: 15 }, o);
     assert.deepStrictEqual(TL.plan(strip(y), JSON.parse(JSON.stringify(all))), TL.plan(strip(y), all));
   }));
+});
+
+test('where the cut leaves waste at a seam, the hole goes there and not inside the job', () => {
+  // An ellipse of 2438 x 914 that touches the board's front edge halfway, on a board with 50 mm left over at the back.
+  const ell = (X, Y, z) => { const g = ['G21 G90', 'T1 M6', 'M3 S1', 'G0 Z5'], n = 720, r = 3.175;
+    for (let i = 0; i <= n; i++) { const t = i / n * 2 * Math.PI, p = 'X' + (X / 2 - (X / 2 - r) * Math.cos(t)).toFixed(4) + ' Y' + (Y / 2 + (Y / 2 - r) * Math.sin(t)).toFixed(4); if (!i) g.push('G0 ' + p, 'G1 Z' + z + ' F300'); else g.push('G1 ' + p + ' F1500'); }
+    return TL.readProgram(g.concat('G0 Z5', 'M5', 'M30').join('\n')); };
+  const prog = ell(2438.4, 914.4, -6.35), front = x => 457.2 - 457.2 * Math.sqrt(1 - Math.pow((x - 1219.2) / 1219.2, 2));
+  const o = { axis: 'x', overlap: 25.4, longest: 797, thickness: 6.35, edge: 12.7, board: { x: 2438.4, y: 965.2, zero: {} } };
+  ['bit', 'probe', 'pins'].forEach(mode => {
+    const pl = byEdge(prog, Object.assign({ mode, hole: 6.35 }, o)); assert.ok(!pl.error, pl.error);
+    assert.ok(!pl.moved && pl.uneven && pl.n === 4 && pl.len <= 797);
+    assert.strictEqual(pl.back, 952.5, 'the back has room as it is');
+    pl.tiles.forEach(t => t.holes.filter(h => h.y < 400).forEach(h => assert.ok(h.y >= 6.175 - 1e-6 && h.y + 6.175 <= Math.min(front(h.x - 6), front(h.x + 6)) + 0.1, mode + ' ' + h.x + ', ' + h.y)));
+    // The tiles still cover the job, each from where the one before it ends less the overlap.
+    pl.tiles.forEach((t, k) => assert.ok(Math.abs(t.start - (prog.x0 + k * pl.step)) < 1e-6 && t.end - t.start <= 797 + 1e-6 && (!k || pl.tiles[k - 1].end - t.start > 25.3)));
+    assert.ok(Math.abs(pl.tiles[3].end - prog.x1) < 1e-9);
+  });
+  // The machine doesn't get further than the even tiles: inside the job, as before.
+  const held = byEdge(prog, Object.assign({ mode: 'bit', to: 640 }, o)); assert.ok(held.moved && !held.uneven);
+  // With an even number of seams there is waste at each: the tiles stay as they are.
+  const three = byEdge(prog, Object.assign({}, o, { mode: 'bit', longest: 850 })); assert.ok(three.n === 3 && !three.moved && !three.uneven, JSON.stringify([three.n, three.moved, three.uneven]));
+  // A straight edge along the board has no waste anywhere: nothing to gain by other tiles.
+  const strip0 = TL.readProgram('G21 G90\nT1 M6\nM3 S1\nG0 Z5\nG0 X3 Y3\nG1 Z-3 F300\nG1 X2435 F900\nG1 Y900\nG1 X3\nG1 Y3\nG0 Z5\nM30');
+  const s0 = byEdge(strip0, Object.assign({ mode: 'bit' }, o)); assert.ok(s0.moved && !s0.uneven);
 });
