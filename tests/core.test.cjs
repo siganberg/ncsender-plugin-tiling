@@ -738,7 +738,7 @@ test('with X0 Y0 at a corner of the job no hole is past it, and all are clear of
     }
     const prog = TL.readProgram(g + 'M30'); assert.ok(!prog.error, prog.error);
     // By the board's edge, on a board just as wide as the job or not; and as tilings started before that have it.
-    const wide = i % 7 < 2 ? W + 8 : i % 7 < 4 ? W + 90 : null, new_ = { margin: undefined, edge: i % 4 ? 15 : 30, board: axis === 'x' ? { x: null, y: wide } : { x: wide, y: null } };
+    const wide = i % 7 < 2 ? W + 8 : i % 7 < 4 ? W + 90 : null, new_ = { margin: undefined, edge: i % 4 ? 15 : 30, edge2: i % 5 ? undefined : 45, board: axis === 'x' ? { x: null, y: wide } : { x: wide, y: null } };
     const o = Object.assign({}, OPTS, { axis, mode, inside: true, margin: i % 4 ? 30 : 60 }, i % 7 < 5 ? new_ : {}), pl = TL.plan(prog, o), old = TL.plan(prog, Object.assign({}, o, { inside: false, edge: undefined, margin: 60 }));
     if (pl.error) { assert.match(pl.error, /no room|longer overlap/); none++; continue; }
     const hole = (mode === 'bit' ? OPTS.toolDia : o.hole) / 2, cuts = [];
@@ -939,6 +939,48 @@ test('the holes go by the edges of the board, where those are known', () => {
     assert.deepStrictEqual([bad.n, bad.first, bad.last, bad.tiles.map(t => [t.start, t.end])], [good.n, good.first, good.last, good.tiles.map(t => [t.start, t.end])]);
     assert.ok([bad.low, bad.high, bad.front, bad.back].every(isFinite));
   });
+});
+
+test('the holes can be further from one edge of the board than from the other', () => {
+  const b = { board: { x: 2400, y: 600 } }, two = { edge: 15, edge2: 40 };
+  [1, 25.4].forEach(u => {
+    assert.deepStrictEqual(four(byEdge(strip(100, u), { ...b, ...two })), [15, 560, 0, 600]);
+    // The front is the front, also with Y0 at the back edge.
+    assert.deepStrictEqual(four(byEdge(strip(-400, u), { ...b, ...two })), [-585, -40, -600, 0]);
+    // Beside the cut: that far from it, with as much again behind the hole.
+    assert.deepStrictEqual(four(byEdge(strip(-150, u), two)), [-168.175, 193.175, -183.175, 233.175]);
+    assert.deepStrictEqual(four(byEdge(strip(-150, u), { edge: 40, edge2: 15 })), [-193.175, 168.175, -233.175, 183.175]);
+  });
+  // Split along Y it is the left and the right edge.
+  const tall = TL.readProgram('G21 G90\nG0 Z5\nG0 X100 Y0\nG1 Z-6 F300\nG1 Y2000\nG1 X400\nG1 Y0\nG1 X100\nG0 Z5\nM30');
+  assert.deepStrictEqual(four(byEdge(tall, { axis: 'y', board: { x: 600, y: 2400 }, ...two })), [15, 560, 0, 600]);
+  // Not given, it is the same as the other.
+  assert.deepStrictEqual(byEdge(strip(100), b), byEdge(strip(100), { ...b, edge2: 15 }));
+  // Each must leave wood at the edge, and room on one side does nothing for the other.
+  assert.match(byEdge(strip(100), { ...b, edge: 40, edge2: 7 }).error, /at least 8 mm/);
+  assert.match(byEdge(strip(100), { ...b, edge: 7, edge2: 40 }).error, /at least 8 mm/);
+  assert.deepStrictEqual(four(byEdge(strip(20), { board: { x: null, y: 443.175 }, ...two })), [8.4125, 403.175, 0, 443.175]);
+  // In between the cuts, each from its own edge.
+  const pl = byEdge(strip(4), { board: { x: null, y: 308 }, edge: 30, edge2: 60 }); assert.deepStrictEqual([pl.moved, pl.front, pl.back], [true, 30, 248]);
+  // The board as drawn while it is not known where the cut is on it: room for both, as even as can be.
+  const mid = strip(-150), at = (y, space, lean) => { const q = TL.board(mid, { x: null, y, dia: 6.35, space, lean: { y: lean } }).y; return [-153.175 - q[0], q[1] - 153.175].map(v => +v.toFixed(4)); };
+  assert.deepStrictEqual(at(306.35 + 120, 30, -30), [30, 90]); assert.deepStrictEqual(at(306.35 + 120, 150, 30), [90, 30]);
+  assert.deepStrictEqual(at(306.35 + 20, 150, 30), [20, 0]); assert.deepStrictEqual(at(306.35 - 10, 150, 30), [-5, -5]);
+});
+
+test('a job turned over, with the two distances changed about, gets the same holes turned over', () => {
+  let seed = 11, n = 0; const rnd = (a, b) => { seed = (seed * 16807) % 2147483647; return a + (b - a) * seed / 2147483647; };
+  for (let i = 0; i < 80; i++) {
+    const W = rnd(120, 500), y0 = i % 3 ? rnd(4, 90) : -W * rnd(0.3, 0.7), spare = rnd(0, 90), notch = rnd(700, 1300), deep = rnd(0, 70), size = (i % 3 ? y0 : 60) + W + spare;
+    const job = f => TL.readProgram('G21 G90\nG0 Z5\n' + [[0, 0], [notch - 150, 0], [notch, deep], [notch + 150, 0], [2000, 0], [2000, W], [notch + 90, W], [notch, W - deep], [notch - 90, W], [0, W], [0, 0]].map((q, j) => `G${j ? 1 : 0} X${q[0]} Y${(f * (y0 + q[1])).toFixed(4)}${j ? '' : '\nG1 Z-18 F300'}`).join('\n') + '\nG0 Z5\nM30');
+    const e = [rnd(10, 60), rnd(10, 60)], zero = i % 3 ? null : 60 - y0, o = { mode: ['pins', 'probe', 'bit'][i % 3], thickness: 18 };
+    const one = byEdge(job(1), { ...o, edge: e[0], edge2: e[1], board: { x: null, y: size, zero: { y: zero } } }), other = byEdge(job(-1), { ...o, edge: e[1], edge2: e[0], board: { x: null, y: size, zero: { y: zero === null ? null : size - zero } } });
+    assert.strictEqual(!one.error, !other.error, i + ': ' + one.error + ' / ' + other.error);
+    if (one.error) continue;
+    n++;
+    [[one.front, -other.back], [one.back, -other.front], [one.low, -other.high], [one.high, -other.low], [one.step, other.step]].forEach(q => assert.ok(Math.abs(q[0] - q[1]) < 0.01, i + ': ' + q));
+  }
+  assert.ok(n > 50, n + ' with holes');
 });
 
 test('hardly any waste: the middle of it, and with none both holes go inside the job, on the board', () => {
