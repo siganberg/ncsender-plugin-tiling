@@ -19,13 +19,13 @@ Tiling cuts a job that is bigger than your machine in pieces. The program is spl
 
 **Overlap** is cut by both tiles on either side of a seam, so the two halves join cleanly.
 
-**Hole center to board edge** is how far the middle of each alignment hole is from the edge of your board, the same on both sides. The holes must be in scrap: check in the preview where they are. Without a board size, or where the board's edge is not known, they go that far from the cut instead. A distance too small for the bit or the hole is raised to the least that leaves 3 mm of wood.
+**Hole center to front, back** is how far the middle of each alignment hole is from the edge of your board (**left, right** when you split along Y). Set the first box and the second one follows. Type in the second to make that side different, for example to stay clear of a clamp, and empty it to make them the same again. The holes must be in scrap: check in the preview where they are. Without a board size, or where the board's edge is not known, they go that far from the cut instead. A distance too small for the bit or the hole is raised to the least that leaves 3 mm of wood.
 
 **X0 Y0** tells Tiling where the job is on the board. At a corner of the job, or outside it, it is the corner of the board, and there is nothing to set. With X0 Y0 in the middle of the job, Tiling asks how far it is from the left and front edge of the board. Until you tell it, the job is drawn at the front left corner, so what is left over stays in one piece, and the holes go beside the cut. This changes the preview and the holes only: on the machine the cut goes where you set X0 Y0.
 
 When a hole can't go where you asked:
 
-- **Little scrap beside the cut**: it goes in the middle of that scrap.
+- **Little scrap beside the cut**: it goes in the middle of that scrap, and Tiling tells you how far from the edge that is.
 - **The cut reaches the board's edge at a seam**: the tiles are made longer and the last one shorter, when that puts the seams where there is scrap outside the cut.
 - **No room in the scrap outside the cut**: it goes inside the job, at least 3 mm clear of every cut and not in a piece that is already cut loose. Tiling tells you, so you can check that it is in scrap. To keep the holes beside the job, use a wider board, or make the program with X0 Y0 in the middle of the job.
 - **The machine can't reach the board's edge**: it goes beside the cut.
