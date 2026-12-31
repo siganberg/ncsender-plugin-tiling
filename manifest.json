@@ -4,7 +4,7 @@
   "version": "0.1.2",
   "minAppVersion": "2.0.88",
   "author": "ncSender",
-  "description": "Cut a job bigger than your machine in tiles: slide the board between them, and locator holes line each tile up with the last",
+  "description": "Cut a job bigger than your machine in tiles: slide the board between them, and alignment holes line each tile up with the last",
   "entry": "index.js",
   "configUi": "config.html",
   "icon": "logo.png",
