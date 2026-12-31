@@ -63,7 +63,7 @@
   #tl-root .tl-stat { padding: 10px 14px; border-radius: 10px; background: var(--color-surface-muted); }
   #tl-root .tl-stat div:first-child { font-size: 12px; color: var(--color-text-secondary); }
   #tl-root .tl-stat div:last-child { font-size: 18px; font-weight: 700; margin-top: 2px; }
-  #tl-root .tl-side { width: 340px; flex: none; display: flex; flex-direction: column; gap: 9px; padding: 10px 16px; border-radius: 12px; background: var(--color-surface-muted); overflow-y: auto; }
+  #tl-root .tl-side { width: 340px; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 8px 16px; border-radius: 12px; background: var(--color-surface-muted); overflow-y: auto; }
   #tl-root .tl-label { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
   #tl-root .tl-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 4px; border-radius: 10px; background: var(--color-surface); border: 1px solid var(--tl-line); }
   #tl-root .tl-seg button { border: 0 !important; min-height: 40px; padding: 4px 8px; background: none !important; color: var(--color-text-secondary) !important; }
@@ -93,6 +93,8 @@
     background: var(--color-surface); color: var(--color-text-primary); font-family: inherit; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; -moz-appearance: textfield; appearance: textfield; }
   #tl-root .tl-pair input:focus { border-color: var(--color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 20%, transparent); }
   #tl-root .tl-pair input::-webkit-outer-spin-button, #tl-root .tl-pair input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  #tl-root .tl-two { display: flex; gap: 10px; margin-top: 4px; }
+  #tl-root .tl-two > .tl-nst { flex: 1 1 0; width: 0; }
   #tl-root .tl-hint { font-size: 12px; line-height: 1.45; color: var(--color-text-secondary); margin-top: 8px !important; }
   #tl-root .tl-rule { height: 1px; background: var(--tl-line); flex: none; }
   #tl-root .tl-mini { flex: none; border-radius: 12px; background: var(--color-surface-muted); border: 1px solid var(--tl-line); padding: 8px; display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
@@ -1139,7 +1141,7 @@
   // ---------------------------------------------------------------- settings
 
   // Steps in the user's own units.
-  var STEP = { overlap: [5, 6.35], longest: [10, 12.7], hole: [1, 1.5875], thickness: [0.5, 0.79375], pinDepth: [1, 1.5875], zeroX: [1, 1.5875], zeroY: [1, 1.5875] };
+  var STEP = { overlap: [5, 6.35], longest: [10, 12.7], hole: [1, 1.5875], edge: [1, 1.5875], edge2: [1, 1.5875], thickness: [0.5, 0.79375], pinDepth: [1, 1.5875], zeroX: [1, 1.5875], zeroY: [1, 1.5875] };
   var LIMIT = { overlap: [5, 200], longest: [100, 5000], hole: [3, 40], edge: [5, 500], edge2: [5, 500], thickness: [1, 200], pinDepth: [1, 40], boardX: [20, 10000], boardY: [20, 10000], zeroX: [-5000, 10000], zeroY: [-5000, 10000] };
   // The least to leave between a hole and the board's edge (mm).
   var EDGE = 3;
@@ -1242,7 +1244,7 @@
   var least = 0;
   /** From the board's front or left edge to the holes, or with far from its back or right edge: the same until it is set. */
   function edgeNow(far) { return Math.max(least, far && cfg.edge2 || cfg.edge || (imperial ? 12.7 : 15)); }
-  function edgeName() { return 'Hole center to ' + (cfg.axis === 'x' ? 'front, back' : 'left, right'); }
+  function edgeName() { return 'Hole center to ' + (cfg.axis === 'x' ? 'front, back' : 'left, right') + ' edge'; }
   /** Whether the program is longer than the machine along x or y. */
   function tooLong(a) { return !!travel(a) && (prog[a + '1'] - prog[a + '0']) * prog.u > travel(a); }
   /** The way to split when it is not the one chosen: only that one is too long for the machine. */
@@ -1634,16 +1636,28 @@
   // ------------------------------------------------------------------- setup
 
   function stepper(id, label, mm, aria, none) {
-    return '<div class="tl-row"><label for="tl-in-' + id + '">' + label + ' (' + unit + ')</label><div class="tl-nst">' +
-      '<button type="button" tabindex="-1" data-dn="' + id + '" aria-label="Decrease ' + aria + '">−</button>' +
-      '<input id="tl-in-' + id + '" data-in="' + id + '" type="number" inputmode="decimal" step="any"' + (mm !== null ? ' value="' + show(mm, imperial ? 3 : 2) + '"' : ' placeholder="' + (none || 'Not set') + '"') + '>' +
-      '<button type="button" tabindex="-1" data-up="' + id + '" aria-label="Increase ' + aria + '">+</button></div></div>';
+    return '<div class="tl-row"><label for="tl-in-' + id + '">' + label + ' (' + unit + ')</label>' + stepBox(id, mm, aria, none) + '</div>';
   }
 
-  /** Two typed boxes on a line; values where they are not the settings themselves. */
-  function pair(ids, label, aria, none, sign, values) {
+  function stepBox(id, mm, aria, none, name) {
+    return '<div class="tl-nst">' +
+      '<button type="button" tabindex="-1" data-dn="' + id + '" aria-label="Decrease ' + aria + '">−</button>' +
+      '<input id="tl-in-' + id + '" data-in="' + id + '" type="number" inputmode="decimal" step="any"' + (name ? ' aria-label="' + name + '"' : '') + (mm !== null ? ' value="' + show(mm, imperial ? 3 : 2) + '"' : ' placeholder="' + (none || 'Not set') + '"') + '>' +
+      '<button type="button" tabindex="-1" data-up="' + id + '" aria-label="Increase ' + aria + '">+</button></div>';
+  }
+
+  /** The distance from each edge of the board to the holes, side by side below their name. */
+  function edgeRow() {
+    var names = cfg.axis === 'x' ? ['front', 'back'] : ['left', 'right'];
+    return '<div><label class="tl-label" for="tl-in-edge">' + edgeName() + ' (' + unit + ')</label><div class="tl-two">' + ['edge', 'edge2'].map(function (id, i) {
+      return stepBox(id, i && !cfg.edge2 ? null : edgeNow(!!i), 'hole center to ' + names[i] + ' edge', show(edgeNow(), imperial ? 3 : 2), 'Hole center to ' + names[i] + ' edge');
+    }).join('') + '</div></div>';
+  }
+
+  /** Two typed boxes on a line. */
+  function pair(ids, label, aria, none, sign) {
     return '<div class="tl-row"><label for="tl-in-' + ids[0] + '">' + label + ' (' + unit + ')</label><div class="tl-pair">' + ids.map(function (id, i) {
-      var mm = values ? values[i] : cfg[id];
+      var mm = cfg[id];
       return '<input id="tl-in-' + id + '" data-in="' + id + '" type="number" inputmode="decimal" step="any" aria-label="' + aria[i] + '"' + (mm !== null ? ' value="' + show(mm, imperial ? 3 : 2) + '"' : ' placeholder="' + none[i] + '"') + '>';
     }).join(sign) + '</div></div>';
   }
@@ -1672,8 +1686,7 @@
         : ask.map(function (a) { return stepper('zero' + a.toUpperCase(), zeroName(a), cfg['zero' + a.toUpperCase()], zeroName(a), now(a)); }).join('')) +
       (zeroIs() ? '<p class="tl-hint" id="tl-where" style="margin-top:-5px !important">' + zeroIs() + '</p>' : '') +
       stepper('thickness', 'Board thickness', thickness(), 'board thickness') +
-      pair(['edge', 'edge2'], edgeName(), (cfg.axis === 'x' ? ['front', 'back'] : ['left', 'right']).map(function (w) { return 'Hole center to ' + w + ' edge'; }),
-        ['', show(edgeNow(), imperial ? 3 : 2)], ',', [edgeNow(), cfg.edge2 && edgeNow(true)]) +
+      edgeRow() +
       (cfg['board' + (cfg.axis === 'x' ? 'Y' : 'X')] ? '' : '<p class="tl-hint" style="margin-top:-5px !important">No board size: holes may go this far from the cut.</p>');
   }
 
@@ -1822,6 +1835,8 @@
       if (/^(board|zero)/.test(id)) { cfg.boardOf = source.hash; view = null; }
       var box = $('in-' + id);
       if (box) box.value = show(cfg[id], imperial ? 3 : 2);
+      // The other side follows until it is set.
+      if (id === 'edge') $('in-edge2').placeholder = show(cfg.edge, imperial ? 3 : 2);
     };
     // Press steps once; holding repeats. The preview follows when it is let go.
     var holdDelay = null, holdRepeat = null, held = null;
